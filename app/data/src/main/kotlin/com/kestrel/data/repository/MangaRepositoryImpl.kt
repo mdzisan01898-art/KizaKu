@@ -417,7 +417,7 @@ class MangaRepositoryImpl @Inject constructor(
                     MangaPluginKind.ECHO_MANGA,
                     MangaPluginKind.ECHO_NOVEL -> installAniyomiApk(current)
                     MangaPluginKind.ZAKU_MANGA,
-                    MangaPluginKind.ZAKU_NOVEL -> Unit
+                    MangaPluginKind.ZAKU_NOVEL -> current
                 }
             }.onFailure { err ->
                 mangaExtensionDao.upsert(
@@ -1867,7 +1867,9 @@ class MangaRepositoryImpl @Inject constructor(
                         }
                     }
                     MangaPluginKind.ECHO_MANGA,
-                    MangaPluginKind.ECHO_NOVEL -> Unit
+                    MangaPluginKind.ECHO_NOVEL,
+                    MangaPluginKind.ZAKU_MANGA,
+                    MangaPluginKind.ZAKU_NOVEL -> Unit
                 }
                 if (lastError !== beforeErr) {
                     failedLoadCooldownUntil[ext.id] = System.currentTimeMillis() + 60_000L
