@@ -190,7 +190,7 @@ class BuiltInPlaybackScrapers @Inject constructor(
             } else items
 
             val gmTargets = if (matched.isNotEmpty()) {
-                matched.take(10).flatMap { item ->
+                matched.take(16).flatMap { item ->
                     val label = item.selectFirst("div.download-header")?.text()?.trim()
                         ?: item.text().take(120).trim().ifBlank { detailTitle }
                     gmRegex.findAll(item.outerHtml())
@@ -200,11 +200,12 @@ class BuiltInPlaybackScrapers @Inject constructor(
                         .toList()
                 }
             } else {
-                gmRegex.findAll(detailHtml)
+                // Prioritize smaller/streamable 1080p & 720p mirrors alongside top 4K links
+                val allGm = gmRegex.findAll(detailHtml)
                     .map { it.value.replace("&amp;", "&") to "$title • Multi" }
                     .distinct()
-                    .take(10)
                     .toList()
+                (allGm.takeLast(8) + allGm.take(8)).distinctBy { it.first }
             }
 
             val seenHubCloud = HashSet<String>()
@@ -917,7 +918,7 @@ class BuiltInPlaybackScrapers @Inject constructor(
         episode: Int,
         onStream: (StreamSource) -> Unit
     ) {
-        // 1. Primary: BlakiteAPI catalog -> Rumble direct 1080p HLS streams (Hindi/Eng/Fan Dub!)
+        // 1. Primary: BlakiteAPI catalog -> Rumble direct 1080p HLS streams (ONLY entries that actually have rid!)
         getBlakiteCatalogJson()?.let { raw ->
             runCatching {
                 val data = json.parseToJsonElement(raw).jsonObject["data"]?.jsonObject ?: return@runCatching
@@ -927,19 +928,27 @@ class BuiltInPlaybackScrapers @Inject constructor(
                     val map = data[section]?.jsonObject ?: continue
                     for ((_, el) in map) {
                         val obj = el as? kotlinx.serialization.json.JsonObject ?: continue
+                        val hasPlayable = if (section == "movies") {
+                            !obj["rid"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()
+                        } else {
+                            obj["seasons"]?.jsonObject?.values?.any { sEl ->
+                                (sEl as? kotlinx.serialization.json.JsonObject)?.get("rid")?.jsonObject?.isNotEmpty() == true
+                            } == true
+                        }
+                        if (!hasPlayable) continue
                         val rawTitle = obj["title"]?.jsonPrimitive?.contentOrNull ?: continue
                         val stripped = rawTitle.replace(Regex("\\([^)]*\\)"), "").trim()
                         val score = maxOf(
                             scoreTitleMatch(stripped, cleanQuery, null),
                             scoreTitleMatch(rawTitle, cleanQuery, null)
                         )
-                        if (score >= 55) {
+                        if (score >= 45) {
                             matches += Triple(score, section, obj)
                         }
                     }
                 }
                 matches.sortByDescending { it.first }
-                for ((_, section, obj) in matches.take(4)) {
+                for ((_, section, obj) in matches.take(5)) {
                     val itemTitle = obj["title"]?.jsonPrimitive?.contentOrNull.orEmpty()
                     val langRaw = obj["language"]?.jsonPrimitive?.contentOrNull.orEmpty()
                     val langTag = when {
@@ -959,6 +968,8 @@ class BuiltInPlaybackScrapers @Inject constructor(
                         val seasons = obj["seasons"]?.jsonObject
                         val targetSeason = seasons?.get(season.toString())?.jsonObject
                             ?: seasons?.get("1")?.jsonObject
+                            ?: seasons?.values?.mapNotNull { it as? kotlinx.serialization.json.JsonObject }
+                                ?.firstOrNull { it["rid"]?.jsonObject?.isNotEmpty() == true }
                         val ridMap = targetSeason?.get("rid")?.jsonObject
                         ridMap?.get(episode.toString())?.jsonPrimitive?.contentOrNull
                             ?.takeIf { it.isNotBlank() }?.let { rids += it }
@@ -1096,26 +1107,44 @@ class BuiltInPlaybackScrapers @Inject constructor(
         for (anchor in doc.select("a[href]")) {
             val rawHref = anchor.attr("href").trim().replace("&amp;", "&").replace(" ", "%20")
             if (!rawHref.startsWith("http")) continue
-            val textLower = anchor.text().trim().lowercase(Locale.US)
+            val anchorText = anchor.text().trim()
+            val textLower = anchorText.lowercase(Locale.US)
             val hrefLower = rawHref.lowercase(Locale.US)
+            if ("telegram" in textLower || "login" in textLower) continue
 
+            // Extract real file size from HubCloud button label, e.g. "Download File [2.45 GB]"
+            val sizeLabel = Regex("\\[([\\d.]+\\s*(?:GB|MB))\\]", RegexOption.IGNORE_CASE)
+                .find(anchorText)?.groupValues?.get(1)?.trim()
+            val sizeGb = sizeLabel?.let { lbl ->
+                val num = Regex("([\\d.]+)").find(lbl)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
+                if (lbl.contains("MB", true)) num / 1024.0 else num
+            } ?: 0.0
+            // Skip absurdly huge 25GB+ REMUX files on mobile so players never spin indefinitely
+            if (sizeGb > 20.0) continue
+
+            val sizeSuffix = if (!sizeLabel.isNullOrBlank()) " • $sizeLabel" else ""
             val (directUrl, serverName, format, bonus) = when {
                 "r2.cloudflarestorage.com" in hrefLower || "fsl" in textLower ->
-                    Quad(rawHref, "$siteTag • FSL R2", inferContainerFormat(rawHref), 120)
+                    Quad(rawHref, "$siteTag • FSL$sizeSuffix", inferContainerFormat(rawHref), 140)
                 "workers.dev" in hrefLower || "r2.dev" in hrefLower ->
-                    Quad(rawHref, "$siteTag • Cloud R2", inferContainerFormat(rawHref), 110)
+                    Quad(rawHref, "$siteTag • Cloud$sizeSuffix", inferContainerFormat(rawHref), if (sizeGb in 0.1..5.0) 135 else 100)
                 "pixeldrain." in hrefLower -> {
                     val fid = Regex("/u/([A-Za-z0-9]+)").find(rawHref)?.groupValues?.get(1)
                     val host = if ("pixeldrain.dev" in hrefLower) "pixeldrain.dev" else "pixeldrain.com"
                     val pd = if (fid != null) "https://$host/api/file/$fid?download" else rawHref
-                    Quad(pd, "$siteTag • PixelServer", inferContainerFormat(fileLabel), 95)
+                    Quad(pd, "$siteTag • Pixel$sizeSuffix", inferContainerFormat(fileLabel), 115)
                 }
                 else -> continue
             }
 
-            // Probe Range 0..15 WITH phpUrl Referer first (many HubCloud workers return 403 without Referer
-            // and 206 MKV with Referer!), then retry WITHOUT Referer. Automatically skips dead 403/404 links.
+            // Probe Range 0..65535 WITH phpUrl Referer + exact UA first, then without Referer.
+            // Pass the winning User-Agent & Referer directly to ExoPlayer so playback matches the probe!
             val winningHeaders = probePlayableHeaders(directUrl, phpUrl) ?: continue
+            val qualityFromUrl = inferQualityLabel("$fileLabel $rawHref")
+            val finalHeaders = buildMap {
+                putAll(winningHeaders)
+                put("User-Agent", MOBILE_CHROME_UA)
+            }
             onStream(
                 StreamSource(
                     id = "builtin_${siteTag.lowercase()}_${directUrl.hashCode()}",
@@ -1123,12 +1152,12 @@ class BuiltInPlaybackScrapers @Inject constructor(
                     providerName = BuiltInMetadataClient.PROVIDER_NAME,
                     extractorName = serverName,
                     url = directUrl,
-                    qualityLabel = quality,
-                    qualityScore = scoreBase + bonus,
+                    qualityLabel = qualityFromUrl,
+                    qualityScore = inferQualityScore(qualityFromUrl) + bonus - (if (sizeGb > 8.0) 250 else 0),
                     format = format,
                     referer = winningHeaders["Referer"],
-                    headers = winningHeaders,
-                    releaseTitle = fileLabel,
+                    headers = finalHeaders,
+                    releaseTitle = listOfNotNull(fileLabel.takeIf { it.isNotBlank() }, sizeLabel).joinToString(" • "),
                     languageTag = langTag,
                     isConfirmed = true
                 )
@@ -1220,11 +1249,15 @@ class BuiltInPlaybackScrapers @Inject constructor(
             val req = Request.Builder()
                 .url(url)
                 .header("User-Agent", MOBILE_CHROME_UA)
-                .header("Range", "bytes=0-15")
+                .header("Range", "bytes=0-65535")
                 .apply { hdrs.forEach { (k, v) -> header(k, v) } }
                 .build()
+            val fastClient = okHttpClient.newBuilder()
+                .connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
             val ok = runCatching {
-                okHttpClient.newCall(req).execute().use { resp ->
+                fastClient.newCall(req).execute().use { resp ->
                     if (resp.code != 200 && resp.code != 206) return@use false
                     val ct = resp.header("Content-Type").orEmpty().lowercase(Locale.US)
                     if ("text/html" in ct || "application/json" in ct || "application/zip" in ct || "x-zip" in ct) {
@@ -1232,12 +1265,11 @@ class BuiltInPlaybackScrapers @Inject constructor(
                     }
                     val head = ByteArray(16)
                     val read = resp.body?.byteStream()?.read(head) ?: 0
-                    if (read >= 2) {
-                        // Reject PK ZIP (50 4B), HTML ('<!' / '<h'), and JSON error ('{"')
-                        if (head[0] == 0x50.toByte() && head[1] == 0x4B.toByte()) return@use false
-                        if (head[0] == '<'.code.toByte()) return@use false
-                        if (head[0] == '{'.code.toByte()) return@use false
-                    }
+                    if (read < 4) return@use false
+                    // Reject PK ZIP (50 4B), HTML ('<'), and JSON error ('{')
+                    if (head[0] == 0x50.toByte() && head[1] == 0x4B.toByte()) return@use false
+                    if (head[0] == '<'.code.toByte()) return@use false
+                    if (head[0] == '{'.code.toByte()) return@use false
                     true
                 }
             }.getOrDefault(false)

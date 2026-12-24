@@ -270,7 +270,9 @@ internal fun KestrelGlassPillButton(
                 fast = true
             )
     }
-    val contentColor = if (filled) colors.onAccent else (accentTint ?: colors.textPrimary)
+    val contentColor = if (filled) {
+        com.kestrel.core.designsystem.computeOnAccent(accentTint ?: colors.accent)
+    } else (accentTint ?: colors.textPrimary)
 
     Row(
         modifier = modifier

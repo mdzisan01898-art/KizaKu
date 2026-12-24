@@ -79,7 +79,9 @@ private data class KizakuRepoState(
 fun KizakuReposContent(
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(16.dp),
-    blurSettings: FrostedBlurSettings = FrostedBlurSettings()
+    blurSettings: FrostedBlurSettings = FrostedBlurSettings(),
+    accent: Color = KestrelTheme.colors.accent,
+    onAccent: Color = KestrelTheme.colors.onAccent
 ) {
     val context = LocalContext.current.applicationContext
     val manager = remember { ZakuRuntime.manager(context) }
@@ -197,14 +199,14 @@ fun KizakuReposContent(
                             modifier = Modifier
                                 .size(38.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(colors.accent.copy(alpha = 0.16f))
-                                .border(1.dp, colors.accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
+                                .background(accent.copy(alpha = 0.16f))
+                                .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.Extension,
                                 contentDescription = null,
-                                tint = colors.accent,
+                                tint = accent,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -241,8 +243,8 @@ fun KizakuReposContent(
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedTextColor = colors.textPrimary,
                             unfocusedTextColor = colors.textPrimary,
-                            cursorColor = colors.accent,
-                            focusedBorderColor = colors.accent,
+                            cursorColor = accent,
+                            focusedBorderColor = accent,
                             unfocusedBorderColor = colors.borderSubtle,
                             focusedPlaceholderColor = colors.textMuted,
                             unfocusedPlaceholderColor = colors.textMuted,
@@ -260,8 +262,8 @@ fun KizakuReposContent(
                             onClick = { addRepoUrl(input) },
                             shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = colors.accent,
-                                contentColor = colors.onAccent
+                                containerColor = accent,
+                                contentColor = onAccent
                             ),
                             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp)
                         ) {
@@ -273,7 +275,7 @@ fun KizakuReposContent(
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .background(colors.surfaceHigh.copy(alpha = 0.72f))
-                                    .border(1.dp, colors.accent.copy(alpha = 0.40f), CircleShape)
+                                    .border(1.dp, accent.copy(alpha = 0.40f), CircleShape)
                                     .clickable { addRepoUrl(ZakuRuntime.OFFICIAL_REPO_URL) }
                                     .padding(horizontal = 14.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -282,7 +284,7 @@ fun KizakuReposContent(
                                 Icon(
                                     imageVector = Icons.Outlined.AddCircleOutline,
                                     contentDescription = null,
-                                    tint = colors.accent,
+                                    tint = accent,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
@@ -305,8 +307,8 @@ fun KizakuReposContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(colors.accent.copy(alpha = 0.14f))
-                        .border(1.dp, colors.accent.copy(alpha = 0.30f), RoundedCornerShape(12.dp))
+                        .background(accent.copy(alpha = 0.14f))
+                        .border(1.dp, accent.copy(alpha = 0.30f), RoundedCornerShape(12.dp))
                         .padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
                     Text(
@@ -335,7 +337,7 @@ fun KizakuReposContent(
                         Icon(
                             imageVector = Icons.Outlined.Extension,
                             contentDescription = null,
-                            tint = colors.accent.copy(alpha = 0.75f),
+                            tint = accent.copy(alpha = 0.75f),
                             modifier = Modifier.size(34.dp)
                         )
                         Text(
@@ -359,6 +361,8 @@ fun KizakuReposContent(
             KizakuRepoCard(
                 repo = repo,
                 blurSettings = blur,
+                accent = accent,
+                onAccent = onAccent,
                 busyPluginIds = busyPluginIds.toList(),
                 onRefresh = { refresh(repo.url) },
                 onRemoveRepo = {
@@ -377,6 +381,8 @@ fun KizakuReposContent(
 private fun KizakuRepoCard(
     repo: KizakuRepoState,
     blurSettings: FrostedBlurSettings,
+    accent: Color,
+    onAccent: Color,
     busyPluginIds: List<String>,
     onRefresh: () -> Unit,
     onRemoveRepo: () -> Unit,
@@ -421,7 +427,7 @@ private fun KizakuRepoCard(
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = "${repo.plugins.size} extension${if (repo.plugins.size == 1) "" else "s"} available",
-                            color = colors.accent,
+                            color = accent,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -441,7 +447,7 @@ private fun KizakuRepoCard(
                     CircularProgressIndicator(
                         modifier = Modifier.size(18.dp),
                         strokeWidth = 2.dp,
-                        color = colors.accent
+                        color = accent
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                     Text("Loading providers...", color = colors.textSecondary, fontSize = 12.sp)
@@ -501,12 +507,12 @@ private fun KizakuRepoCard(
                                     Box(
                                         modifier = Modifier
                                             .clip(CircleShape)
-                                            .background(colors.accent.copy(alpha = 0.14f))
+                                            .background(accent.copy(alpha = 0.14f))
                                             .padding(horizontal = 7.dp, vertical = 2.dp)
                                     ) {
                                         Text(
                                             text = cat.uppercase(Locale.US),
-                                            color = colors.accent,
+                                            color = accent,
                                             fontSize = 9.5.sp,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -521,7 +527,7 @@ private fun KizakuRepoCard(
                             CircularProgressIndicator(
                                 modifier = Modifier.size(22.dp),
                                 strokeWidth = 2.dp,
-                                color = colors.accent
+                                color = accent
                             )
                         }
                         plugin.isInstalled -> {
@@ -538,8 +544,8 @@ private fun KizakuRepoCard(
                                 onClick = { onInstall(plugin) },
                                 shape = CircleShape,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = colors.accent,
-                                    contentColor = colors.onAccent
+                                    containerColor = accent,
+                                    contentColor = onAccent
                                 ),
                                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
                             ) {

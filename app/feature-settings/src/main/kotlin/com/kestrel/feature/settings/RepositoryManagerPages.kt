@@ -271,7 +271,7 @@ internal fun RepoThemeScopeHost(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(colors.canvas)
+            .background(if (style.isInsideAuraHost) Color.Transparent else colors.canvas)
     ) {
         if (!style.isInsideAuraHost && !colors.isLightTheme) {
             AnisuAmbientCirclesBackground(settings = style.settings)

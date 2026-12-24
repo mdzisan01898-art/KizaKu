@@ -182,6 +182,7 @@ class ZakuSourceProviderAdapter(
         title = title,
         url = url,
         posterUrl = posterUrl,
+        posterHeaders = posterHeaders,
         type = type.toMediaType(),
         year = year
     )
@@ -284,6 +285,7 @@ class ZakuMangaSourceAdapter(
         sourceName = name,
         title = title,
         url = url,
-        coverUrl = posterUrl
+        coverUrl = posterUrl,
+        coverHeaders = posterHeaders
     )
 }

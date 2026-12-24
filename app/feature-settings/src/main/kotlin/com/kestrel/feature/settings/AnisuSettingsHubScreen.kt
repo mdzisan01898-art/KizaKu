@@ -889,6 +889,8 @@ fun AnisuSettingsHubScreen(
                     KizakuReposContent(
                         modifier = Modifier.fillMaxSize(),
                         blurSettings = settings.frostedBlur,
+                        accent = accent,
+                        onAccent = onAccent,
                         contentPadding = PaddingValues(
                             top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 76.dp,
                             start = 16.dp,

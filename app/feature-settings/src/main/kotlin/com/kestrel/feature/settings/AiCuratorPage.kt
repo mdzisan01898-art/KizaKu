@@ -61,6 +61,8 @@ import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.core.designsystem.WithoutPlatformOverscroll
 import com.kestrel.core.designsystem.kestrelNavClearance
 import com.kestrel.core.designsystem.kestrelSettingsGlass
+import com.kestrel.core.designsystem.onPrimaryColor
+import com.kestrel.core.designsystem.primaryColor
 import com.kestrel.core.designsystem.rememberKestrelFling
 import com.kestrel.domain.model.AiProviderConfig
 import com.kestrel.domain.model.AiProviderType
@@ -79,6 +81,9 @@ fun AiCuratorPage(
     val context = LocalContext.current
     val colors = KestrelTheme.colors
     val liquid = KestrelTheme.liquidGlass
+    val style = rememberAuraResolvedStyle()
+    val accent = style.settings.colorSwatch.primaryColor()
+    val onAccent = style.settings.colorSwatch.onPrimaryColor()
     val navClearance = kestrelNavClearance()
 
     var showApiSetup by remember { mutableStateOf(false) }
@@ -134,7 +139,7 @@ fun AiCuratorPage(
                         label = "For You",
                         icon = Icons.Outlined.NotificationsActive,
                         busy = ui.isGeneratingPicks,
-                        accentTint = colors.accent,
+                        accentTint = accent,
                         onClick = {
                             if (!isConfigured) showApiSetup = true
                             else viewModel.triggerProactivePicksNow()
@@ -182,7 +187,7 @@ fun AiCuratorPage(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = colors.accent, modifier = Modifier.size(20.dp))
+                                Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
                                 Text("Connect an AI API in 30 Seconds", fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
                             }
                             Text(
@@ -211,6 +216,7 @@ fun AiCuratorPage(
                             KestrelGlassPillButton(
                                 label = "Configure AI API Key",
                                 icon = Icons.Outlined.Key,
+                                accentTint = accent,
                                 filled = true,
                                 onClick = { showApiSetup = true },
                                 modifier = Modifier.fillMaxWidth()
@@ -239,7 +245,7 @@ fun AiCuratorPage(
                                             Text(pick.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             Text(pick.reason, fontSize = 11.5.sp, color = colors.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                         }
-                                        Text("${pick.mediaType} • Tap to Watch >", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = colors.accent)
+                                        Text("${pick.mediaType} • Tap to Watch >", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = accent)
                                     }
                                 }
                             }
@@ -278,10 +284,10 @@ fun AiCuratorPage(
                                 modifier = Modifier
                                     .fillMaxWidth(0.92f)
                                     .clip(RoundedCornerShape(18.dp))
-                                    .background(if (isUser) colors.accentDim else colors.surface)
+                                    .background(if (isUser) accent.copy(alpha = 0.16f) else colors.surface)
                                     .border(
                                         1.dp,
-                                        if (isUser) colors.accent.copy(alpha = 0.45f) else colors.borderSubtle,
+                                        if (isUser) accent.copy(alpha = 0.45f) else colors.borderSubtle,
                                         RoundedCornerShape(18.dp)
                                     )
                                     .padding(14.dp),
@@ -291,7 +297,7 @@ fun AiCuratorPage(
                                     text = if (isUser) "You" else "${activeConfig.provider.displayName} AI",
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (isUser) colors.accent else colors.textSecondary
+                                    color = if (isUser) accent else colors.textSecondary
                                 )
                                 Text(
                                     text = msg.text,
@@ -322,7 +328,7 @@ fun AiCuratorPage(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.accent)
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = accent)
                             Text("${activeConfig.provider.displayName} is thinking...", fontSize = 12.5.sp, color = colors.textSecondary)
                         }
                     }
@@ -388,14 +394,14 @@ fun AiCuratorPage(
                     unfocusedContainerColor = Color.Transparent,
                     focusedIndicatorColor = Color.Transparent,
                     unfocusedIndicatorColor = Color.Transparent,
-                    cursorColor = colors.accent
+                    cursorColor = accent
                 )
             )
             Box(
                 modifier = Modifier
                     .size(42.dp)
                     .clip(CircleShape)
-                    .background(colors.accent)
+                    .background(accent)
                     .clickable(enabled = !ui.isSending) {
                         if (!isConfigured) {
                             showApiSetup = true
@@ -410,7 +416,7 @@ fun AiCuratorPage(
                 Icon(
                     imageVector = Icons.AutoMirrored.Outlined.Send,
                     contentDescription = "Send",
-                    tint = colors.onAccent,
+                    tint = onAccent,
                     modifier = Modifier.size(19.dp)
                 )
             }
@@ -430,6 +436,9 @@ private fun AiApiConfigurationScreen(
 ) {
     val colors = KestrelTheme.colors
     val liquid = KestrelTheme.liquidGlass
+    val style = rememberAuraResolvedStyle()
+    val accent = style.settings.colorSwatch.primaryColor()
+    val onAccent = style.settings.colorSwatch.onPrimaryColor()
     val navClearance = kestrelNavClearance()
     var selectedProvider by remember { mutableStateOf(prefs.activeProvider) }
     val current = prefs.providers.firstOrNull { it.provider == selectedProvider }
