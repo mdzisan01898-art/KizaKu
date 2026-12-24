@@ -1,0 +1,66 @@
+name: Visitor badge
+
+on:
+  push:
+    branches: [ main ]
+    paths: [ '.github/workflows/visitors.yml' ]
+  schedule:
+    - cron: '15 0 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: visitor-badge
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Count unique visitors and publish badge
+        env:
+          GH_TOKEN: ${{ secrets.TRAFFIC_TOKEN }}
+          PUSH_TOKEN: ${{ github.token }}
+          BASE: '18' # count shown by the old counter
+        run: |
+          set -euo pipefail
+          traffic_ok=1
+          if ! gh api "repos/$GITHUB_REPOSITORY/traffic/views" > /tmp/views.json; then
+            traffic_ok=0
+            echo '{"views":[]}' > /tmp/views.json
+          fi
+
+          remote="https://x-access-token:$PUSH_TOKEN@github.com/$GITHUB_REPOSITORY.git"
+          if git ls-remote --exit-code --heads "$remote" badges >/dev/null; then
+            git clone --depth 1 --branch badges "$remote" /tmp/badges
+          else
+            git init -q -b badges /tmp/badges
+            git -C /tmp/badges remote add origin "$remote"
+          fi
+          cd /tmp/badges
+          [ -f history.json ] || echo '{}' > history.json
+
+          # One entry per day, so re-running or refreshing never counts twice.
+          jq --slurpfile v /tmp/views.json \
+            'reduce $v[0].views[] as $d (.; .[$d.timestamp[0:10]] = ([.[$d.timestamp[0:10]] // 0, $d.uniques] | max))' \
+            history.json > history.tmp
+          mv history.tmp history.json
+
+          jq --argjson base "$BASE" \
+            '{schemaVersion: 1, label: "visitors", message: (($base + ([.[]] | add // 0)) | tostring), color: "blue"}' \
+            history.json > visitors.json
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add history.json visitors.json
+          git diff --cached --quiet || git commit -qm "Update visitor badge"
+          git push origin badges
+
+          # The badge is published either way; a red run means the token needs fixing.
+          if [ "$traffic_ok" = 0 ]; then
+            echo "::error::Cannot read traffic. Check the TRAFFIC_TOKEN secret (KizaKu repo, Administration: Read-only)."
+            exit 1
+          fi
