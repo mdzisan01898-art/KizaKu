@@ -77,6 +77,7 @@ class SourceRepoHandlerEngine @Inject constructor(
         MangaPluginKind.ANYMEX_MANGA, MangaPluginKind.ANYMEX_NOVEL -> SourceEcosystem.ANYMEX
         MangaPluginKind.LEGADO, MangaPluginKind.LEGADO_MANGA -> SourceEcosystem.LEGADO
         MangaPluginKind.ECHO_MANGA, MangaPluginKind.ECHO_NOVEL -> SourceEcosystem.ECHO
+        MangaPluginKind.ZAKU_MANGA, MangaPluginKind.ZAKU_NOVEL -> SourceEcosystem.ANYMEX
     }
 
     fun summaryCacheKey(sourceId: String, itemUrl: String): String = "${sourceId}||${itemUrl}"

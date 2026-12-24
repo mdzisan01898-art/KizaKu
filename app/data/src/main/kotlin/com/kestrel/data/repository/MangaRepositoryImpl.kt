@@ -416,6 +416,8 @@ class MangaRepositoryImpl @Inject constructor(
                     MangaPluginKind.SEANIME_MANGA -> installSeanimeMangaExtension(current)
                     MangaPluginKind.ECHO_MANGA,
                     MangaPluginKind.ECHO_NOVEL -> installAniyomiApk(current)
+                    MangaPluginKind.ZAKU_MANGA,
+                    MangaPluginKind.ZAKU_NOVEL -> Unit
                 }
             }.onFailure { err ->
                 mangaExtensionDao.upsert(
