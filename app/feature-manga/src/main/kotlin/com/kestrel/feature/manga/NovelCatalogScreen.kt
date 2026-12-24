@@ -141,6 +141,8 @@ fun NovelCatalogScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var filterQuery by rememberSaveable { mutableStateOf("") }
     var webViewSolverUrl by remember { mutableStateOf<String?>(null) }
+    var activeTab by rememberSaveable { mutableStateOf(NovelHomeTab.SHELVES) }
+    var sortMode by rememberSaveable { mutableStateOf(NovelLibrarySortMode.BY_MONTH) }
 
     val navClearance = kestrelNavClearance()
     val plugins = state.installedNovelPlugins
@@ -152,6 +154,19 @@ fun NovelCatalogScreen(
                 it.lang.lowercase(Locale.US).contains(q) ||
                 it.pluginKind.badge.lowercase(Locale.US).contains(q)
         }
+    }
+    val openProgressBook: (com.kestrel.domain.model.MangaProgressInfo) -> Unit = { entry ->
+        onOpenNovel(
+            MangaSummary(
+                id = entry.mangaId,
+                extensionId = entry.extensionId,
+                sourceId = entry.sourceId,
+                sourceName = entry.sourceName,
+                title = entry.title,
+                url = entry.url,
+                coverUrl = entry.coverUrl
+            )
+        )
     }
 
     Box(
@@ -165,73 +180,96 @@ fun NovelCatalogScreen(
                 .then(if (includeStatusBarPadding) Modifier.statusBarsPadding() else Modifier)
         ) {
             if (showTopHeader) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
+                        Spacer(modifier = Modifier.size(36.dp))
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "My Favourite",
+                                color = colors.textSecondary,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = "BOOKS",
+                                color = colors.textPrimary,
+                                fontSize = 28.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
+                                letterSpacing = 1.5.sp
+                            )
+                        }
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .size(36.dp)
+                                .clip(CircleShape)
                                 .background(colors.surfaceLow)
-                                .border(1.dp, colors.borderSubtle, RoundedCornerShape(12.dp)),
+                                .border(1.dp, colors.borderSubtle, CircleShape)
+                                .clickable(onClick = onOpenNovelSources),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.MenuBook,
-                                contentDescription = null,
-                                tint = colors.accent,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Column {
-                            Text(
-                                text = "Novels",
-                                color = colors.textPrimary,
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "${plugins.size} provider${if (plugins.size == 1) "" else "s"} ready",
-                                color = colors.textSecondary,
-                                fontSize = 12.sp
+                                imageVector = Icons.Outlined.Tune,
+                                contentDescription = "Manage Sources",
+                                tint = colors.textPrimary,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    // Shelves | Library | Sources segmented pill switcher
                     Row(
                         modifier = Modifier
+                            .fillMaxWidth()
                             .clip(CircleShape)
                             .background(colors.surfaceLow)
                             .border(1.dp, colors.borderSubtle, CircleShape)
-                            .clickable(onClick = onOpenNovelSources)
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Tune,
-                            contentDescription = "Manage Sources",
-                            tint = colors.textPrimary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "Manage",
-                            color = colors.textPrimary,
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                        NovelHomeTab.entries.forEach { tab ->
+                            val selected = tab == activeTab
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(CircleShape)
+                                    .background(if (selected) colors.accent else Color.Transparent)
+                                    .clickable { activeTab = tab }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = tab.label,
+                                    color = if (selected) colors.onAccent else colors.textSecondary,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
                     }
                 }
             }
 
-            if (plugins.isEmpty() && state.continueReading.isEmpty()) {
+            if (activeTab == NovelHomeTab.LIBRARY) {
+                NovelLibraryShelfView(
+                    books = state.continueReading,
+                    sortMode = sortMode,
+                    onSelectSortMode = { sortMode = it },
+                    onOpenBook = openProgressBook,
+                    onSearchClick = { activeTab = NovelHomeTab.SOURCES },
+                    onAddClick = onOpenNovelSources,
+                    bottomClearance = navClearance
+                )
+            } else if (plugins.isEmpty() && state.continueReading.isEmpty()) {
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -326,85 +364,43 @@ fun NovelCatalogScreen(
                     ),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (state.continueReading.isNotEmpty() && filterQuery.isBlank()) {
-                        item(key = "novel_continue_header") {
-                            Text(
-                                text = "Continue Reading",
-                                color = colors.textPrimary,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 2.dp, vertical = 4.dp)
+                    if (state.continueReading.isNotEmpty() && filterQuery.isBlank() && activeTab == NovelHomeTab.SHELVES) {
+                        val readingShelf = state.continueReading.take(12)
+                        val favShelf = state.continueReading.filter { it.isFavorite }.take(12)
+                        val bySource = state.continueReading
+                            .groupBy { it.sourceName.ifBlank { "Novel Shelf" } }
+                            .entries.take(2)
+                        item(key = "novel_acrylic_continue") {
+                            NovelAcrylicShelfRow(
+                                title = "Continue Reading",
+                                items = readingShelf,
+                                shelfTint = NovelShelfAmber,
+                                onOpenBook = openProgressBook
                             )
                         }
-                        item(key = "novel_continue_list") {
-                            androidx.compose.foundation.lazy.LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                contentPadding = PaddingValues(vertical = 2.dp)
-                            ) {
-                                items(state.continueReading.take(12), key = { it.mangaId }) { entry ->
-                                    val req = rememberKestrelImageRequest(entry.coverUrl, emptyMap(), 240, 340)
-                                    val glow by rememberHikariPosterGlowColor(
-                                        imageUrl = entry.coverUrl,
-                                        enabled = posterDisplay.hikariGlow,
-                                        headers = emptyMap()
+                        if (favShelf.isNotEmpty()) {
+                            item(key = "novel_acrylic_favs") {
+                                NovelAcrylicShelfRow(
+                                    title = "Favourites",
+                                    items = favShelf,
+                                    shelfTint = NovelShelfSky,
+                                    onOpenBook = openProgressBook
+                                )
+                            }
+                        }
+                        bySource.forEachIndexed { idx, (srcName, srcItems) ->
+                            if (srcItems.size >= 2 && favShelf.size != srcItems.size) {
+                                item(key = "novel_acrylic_src_$idx") {
+                                    NovelAcrylicShelfRow(
+                                        title = srcName,
+                                        items = srcItems,
+                                        shelfTint = if (idx % 2 == 0) NovelShelfSage else NovelShelfRose,
+                                        onOpenBook = openProgressBook
                                     )
-                                    Column(
-                                        modifier = Modifier
-                                            .width(108.dp)
-                                            .clickable {
-                                                onOpenNovel(
-                                                    MangaSummary(
-                                                        id = entry.mangaId,
-                                                        extensionId = entry.extensionId,
-                                                        sourceId = entry.sourceId,
-                                                        sourceName = entry.sourceName,
-                                                        title = entry.title,
-                                                        url = entry.url,
-                                                        coverUrl = entry.coverUrl
-                                                    )
-                                                )
-                                            },
-                                        verticalArrangement = Arrangement.spacedBy(5.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .aspectRatio(0.68f)
-                                                .hikariPosterGlow(
-                                                    glowColor = glow,
-                                                    cornerRadius = 11.dp,
-                                                    enabled = posterDisplay.hikariGlow
-                                                )
-                                                .clip(RoundedCornerShape(11.dp))
-                                                .background(colors.surfaceLow)
-                                                .border(
-                                                    1.dp,
-                                                    if (posterDisplay.hikariGlow) glow.copy(alpha = 0.55f) else colors.borderSubtle,
-                                                    RoundedCornerShape(11.dp)
-                                                )
-                                        ) {
-                                            if (req != null) {
-                                                AsyncImage(
-                                                    model = req,
-                                                    contentDescription = entry.title,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize()
-                                                )
-                                            }
-                                        }
-                                        if (posterDisplay.showTitles) {
-                                            Text(
-                                                text = entry.title,
-                                                color = colors.textPrimary,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
                                 }
                             }
+                        }
+                        item(key = "novel_shelf_spacer") {
                             Spacer(modifier = Modifier.height(6.dp))
                         }
                     }
@@ -573,6 +569,26 @@ fun NovelCatalogScreen(
                 }
             }
         }
+
+                // Floating "Add Books" pill at bottom on Shelves tab (matching reference image)
+                if (activeTab == NovelHomeTab.SHELVES && (plugins.isNotEmpty() || state.continueReading.isNotEmpty())) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = navClearance + 14.dp)
+                            .clip(CircleShape)
+                            .background(if (colors.isLightTheme) Color(0xFF0E1015) else colors.accent)
+                            .clickable(onClick = onOpenNovelSources)
+                            .padding(horizontal = 24.dp, vertical = 12.dp)
+                    ) {
+                        Text(
+                            text = "Add Books",
+                            color = if (colors.isLightTheme) Color.White else colors.onAccent,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
 
         webViewSolverUrl?.let { targetUrl ->
             NovelWebViewSolverDialog(
@@ -829,437 +845,40 @@ fun NovelDetailsScreen(
                         ?: details.chapters.firstOrNull { it.id !in readIds && it.url !in readIds }
                         ?: details.chapters.firstOrNull()
                 }
-                val firstChapter = remember(details.chapters) { details.chapters.firstOrNull() }
-                val latestChapter = remember(details.chapters) { details.chapters.lastOrNull() }
-                val estimatedMinutesLeft = remember(totalChapters, readCount) {
-                    ((totalChapters - readCount).coerceAtLeast(0)) * 5
-                }
-                val accentBlue = EditorialBlueAccent
-
-                EditorialDetailBackdrop(
-                    coverUrl = details.summary.coverUrl,
-                    headers = details.summary.coverHeaders
-                )
-
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 148.dp)
-                ) {
-                    // 1. Top Floating Action Bar
-                    item(key = "novel_top_bar") {
-                        EditorialDetailTopBar(
-                            onBack = onBack,
-                            onShare = {
-                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_SUBJECT, details.summary.title)
-                                    putExtra(Intent.EXTRA_TEXT, "${details.summary.title}\n${details.summary.url}")
-                                }
-                                context.startActivity(Intent.createChooser(shareIntent, "Share novel"))
-                            },
-                            secondaryIcon = Icons.Outlined.Refresh,
-                            secondaryContentDescription = "Refresh novel",
-                            onSecondaryClick = { viewModel.load() },
-                            overflowExpanded = showOverflowMenu,
-                            onOverflowExpandedChange = { showOverflowMenu = it },
-                            overflowContent = {
-                                DropdownMenuItem(
-                                    text = { Text("Refresh chapters") },
-                                    leadingIcon = { Icon(Icons.Outlined.Refresh, contentDescription = null) },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        viewModel.load()
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(if (state.sortDescending) "Sort oldest first" else "Sort newest first") },
-                                    leadingIcon = { Icon(Icons.Outlined.SwapVert, contentDescription = null) },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        viewModel.toggleChapterSort()
-                                    }
-                                )
-                            }
-                        )
-                    }
-
-                    // 2. Hero Identity Section (Cover + Title + Source/Tracking Pills + Quick Actions)
-                    item(key = "novel_hero") {
-                        EditorialDetailHero(
-                            title = details.summary.title,
-                            coverUrl = details.summary.coverUrl,
-                            coverHeaders = details.summary.coverHeaders,
-                            formatBadge = "NOVEL",
-                            rating = details.summary.rating,
-                            sourceName = details.summary.sourceName,
-                            trackingLabel = if (state.progress?.lastChapterId != null) {
-                                "Reading • $overallPercent%"
-                            } else {
-                                "Light Novel"
-                            },
-                            isFavorite = details.isFavorite,
-                            statusPillLabel = when {
-                                details.isFavorite && state.progress?.lastChapterId != null -> "Reading"
-                                details.isFavorite -> "In Library"
-                                else -> "Add"
-                            },
-                            onSourceClick = { viewModel.load() },
-                            onTrackingClick = {
-                                scope.launch { listState.animateScrollToItem(3) }
-                            },
-                            onJumpToChapters = {
-                                selectedDockTab = 0
-                                scope.launch { listState.animateScrollToItem(5) }
-                            },
-                            onToggleFavorite = { viewModel.toggleFavorite() }
-                        )
-                    }
-
-                    // 3. Full-Width "Continue reading" CTA + Chapter Jump Dropdown
-                    if (resumeChapter != null) {
-                        item(key = "novel_cta") {
-                            EditorialContinueCtaRow(
-                                isResuming = state.progress?.lastChapterId != null,
-                                chapterLabel = resumeChapter.name,
-                                onPrimaryClick = {
-                                    onReadChapter(
-                                        viewModel.extensionId,
-                                        viewModel.sourceId,
-                                        viewModel.novelUrl,
-                                        resumeChapter.url
-                                    )
-                                },
-                                dropdownExpanded = showContinueDropdown,
-                                onDropdownExpandedChange = { showContinueDropdown = it },
-                                dropdownContent = {
-                                    if (firstChapter != null) {
-                                        DropdownMenuItem(
-                                            text = { Text("First chapter (${firstChapter.name})") },
-                                            onClick = {
-                                                showContinueDropdown = false
-                                                onReadChapter(
-                                                    viewModel.extensionId,
-                                                    viewModel.sourceId,
-                                                    viewModel.novelUrl,
-                                                    firstChapter.url
-                                                )
-                                            }
-                                        )
-                                    }
-                                    if (latestChapter != null) {
-                                        DropdownMenuItem(
-                                            text = { Text("Latest chapter (${latestChapter.name})") },
-                                            onClick = {
-                                                showContinueDropdown = false
-                                                onReadChapter(
-                                                    viewModel.extensionId,
-                                                    viewModel.sourceId,
-                                                    viewModel.novelUrl,
-                                                    latestChapter.url
-                                                )
-                                            }
-                                        )
-                                    }
-                                    DropdownMenuItem(
-                                        text = { Text(if (state.sortDescending) "Sort oldest first" else "Sort newest first") },
-                                        onClick = {
-                                            showContinueDropdown = false
-                                            viewModel.toggleChapterSort()
-                                        }
-                                    )
-                                }
-                            )
+                NovelBookDetailContent(
+                    details = details,
+                    progress = state.progress,
+                    filteredChapters = filteredChapters,
+                    readIds = readIds,
+                    readCount = readCount,
+                    totalChapters = totalChapters,
+                    overallProgressFraction = overallProgressFraction,
+                    overallPercent = overallPercent,
+                    resumeChapter = resumeChapter,
+                    synopsisExpanded = synopsisExpanded,
+                    showUnreadOnly = showUnreadOnly,
+                    onToggleSynopsis = { synopsisExpanded = !synopsisExpanded },
+                    onToggleUnread = { showUnreadOnly = it },
+                    onToggleSort = { viewModel.toggleChapterSort() },
+                    onToggleFavorite = { viewModel.toggleFavorite() },
+                    onBack = onBack,
+                    onShare = {
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, details.summary.title)
+                            putExtra(Intent.EXTRA_TEXT, "${details.summary.title}\n${details.summary.url}")
                         }
-                    }
-
-                    // 4. Frosted Metadata & Progress Card
-                    item(key = "novel_metadata_card") {
-                        val authorText = details.summary.author?.takeIf { it.isNotBlank() }
-                            ?: details.artist?.takeIf { it.isNotBlank() }
-                            ?: "Unknown author"
-                        val statusText = details.summary.status?.takeIf { it.isNotBlank() } ?: "Ongoing"
-                        val timeText = if (estimatedMinutesLeft > 0) {
-                            "About $estimatedMinutesLeft min left"
-                        } else {
-                            details.summary.sourceName
-                        }
-                        EditorialMetadataProgressCard(
-                            author = authorText,
-                            status = statusText,
-                            formatLabel = "Novel",
-                            chapterRatio = "$readCount/$totalChapters",
-                            secondaryMetaIcon = Icons.Outlined.Schedule,
-                            secondaryMetaLabel = timeText,
-                            progressFraction = overallProgressFraction,
-                            progressPercent = overallPercent,
-                            onChaptersRatioClick = {
-                                selectedDockTab = 0
-                                scope.launch { listState.animateScrollToItem(5) }
-                            }
-                        )
-                    }
-
-                    // 5. Expandable Description Card + Genre Chips
-                    item(key = "novel_description_card") {
-                        EditorialDescriptionCard(
-                            description = details.description ?: details.summary.description,
-                            genres = details.genres,
-                            expanded = synopsisExpanded,
-                            onToggleExpand = { synopsisExpanded = !synopsisExpanded }
-                        )
-                    }
-
-                    // 6. Clean Chapters Card Header
-                    item(key = "novel_chapters_header") {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp)
-                                .padding(top = 12.dp)
-                                .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp))
-                                .background(colors.surfaceLow)
-                                .border(
-                                    width = 1.dp,
-                                    color = colors.borderSubtle,
-                                    shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
-                                )
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text(
-                                        text = "Chapters",
-                                        color = colors.textPrimary,
-                                        fontSize = 18.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(colors.surface)
-                                            .padding(horizontal = 9.dp, vertical = 2.dp)
-                                    ) {
-                                        Text(
-                                            text = "${filteredChapters.size}",
-                                            color = colors.textSecondary,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
-                                }
-                                IconButton(
-                                    onClick = { viewModel.toggleChapterSort() },
-                                    modifier = Modifier.size(34.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.SwapVert,
-                                        contentDescription = "Sort Chapters",
-                                        tint = accentBlue,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
-                            }
-
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(if (!showUnreadOnly) accentBlue else colors.surface)
-                                        .border(
-                                            1.dp,
-                                            if (!showUnreadOnly) accentBlue else colors.borderSubtle,
-                                            CircleShape
-                                        )
-                                        .clickable { showUnreadOnly = false }
-                                        .padding(horizontal = 12.dp, vertical = 5.dp)
-                                ) {
-                                    Text(
-                                        text = "All",
-                                        color = if (!showUnreadOnly) Color.White else colors.textSecondary,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(if (showUnreadOnly) accentBlue else colors.surface)
-                                        .border(
-                                            1.dp,
-                                            if (showUnreadOnly) accentBlue else colors.borderSubtle,
-                                            CircleShape
-                                        )
-                                        .clickable { showUnreadOnly = !showUnreadOnly }
-                                        .padding(horizontal = 12.dp, vertical = 5.dp)
-                                ) {
-                                    Text(
-                                        text = "Unread",
-                                        color = if (showUnreadOnly) Color.White else colors.textSecondary,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    if (filteredChapters.isEmpty()) {
-                        item(key = "novel_chapters_empty") {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp)
-                                    .clip(RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp))
-                                    .background(colors.surfaceLow)
-                                    .border(
-                                        1.dp,
-                                        colors.borderSubtle,
-                                        RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp)
-                                    )
-                                    .padding(28.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "No chapters available",
-                                    color = colors.textSecondary,
-                                    fontSize = 13.sp
-                                )
-                            }
-                        }
-                    } else {
-                        items(
-                            count = filteredChapters.size,
-                            key = { i -> filteredChapters[i].id }
-                        ) { i ->
-                            val chapter = filteredChapters[i]
-                            val isLast = i == filteredChapters.lastIndex
-                            val isRead = chapter.id in readIds || chapter.url in readIds
-                            val isCurrent = chapter.id == state.progress?.lastChapterId
-                            val dateLabel = remember(chapter.dateUploadEpochMs) {
-                                if (chapter.dateUploadEpochMs > 0L) {
-                                    SimpleDateFormat("MMM d, yyyy", Locale.US).format(Date(chapter.dateUploadEpochMs))
-                                } else null
-                            }
-                            val rowShape = if (isLast) {
-                                RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp)
-                            } else {
-                                RoundedCornerShape(0.dp)
-                            }
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp)
-                                    .clip(rowShape)
-                                    .background(colors.surfaceLow)
-                                    .border(0.5.dp, colors.borderSubtle.copy(alpha = 0.55f), rowShape)
-                                    .clickable {
-                                        onReadChapter(
-                                            viewModel.extensionId,
-                                            viewModel.sourceId,
-                                            viewModel.novelUrl,
-                                            chapter.url
-                                        )
-                                    }
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                                    ) {
-                                        Text(
-                                            text = chapter.name,
-                                            color = when {
-                                                isCurrent -> accentBlue
-                                                isRead -> colors.textMuted
-                                                else -> colors.textPrimary
-                                            },
-                                            fontSize = 15.sp,
-                                            fontWeight = if (isRead && !isCurrent) FontWeight.Normal else FontWeight.SemiBold,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (dateLabel != null) {
-                                            Text(
-                                                text = dateLabel,
-                                                color = colors.textMuted,
-                                                fontSize = 12.sp
-                                            )
-                                        }
-                                    }
-                                    Spacer(Modifier.width(10.dp))
-                                    when {
-                                        isCurrent -> {
-                                            Text(
-                                                text = if (overallPercent > 0) "$overallPercent%" else "Reading",
-                                                color = accentBlue,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                        }
-                                        isRead -> {
-                                            Text(
-                                                text = "Read",
-                                                color = colors.textMuted,
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Medium
-                                            )
-                                        }
-                                    }
-                                }
-                                if (!isLast) {
-                                    HorizontalDivider(
-                                        color = colors.borderSubtle.copy(alpha = 0.6f),
-                                        thickness = 0.6.dp,
-                                        modifier = Modifier.padding(horizontal = 16.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Bottom Floating Dock matching Manga Detail screen
-                EditorialFloatingBottomDock(
-                    selectedTab = selectedDockTab,
-                    onSelectTab = { tab ->
-                        selectedDockTab = tab
-                        scope.launch {
-                            when (tab) {
-                                0 -> listState.animateScrollToItem(5)
-                                1 -> listState.animateScrollToItem(0)
-                                else -> listState.animateScrollToItem(4)
-                            }
-                        }
+                        context.startActivity(Intent.createChooser(shareIntent, "Share novel"))
                     },
-                    continueLabel = if (state.progress?.lastChapterId != null) "Continue" else "Read",
-                    canContinue = resumeChapter != null,
-                    onContinueClick = {
-                        resumeChapter?.let { ch ->
-                            onReadChapter(
-                                viewModel.extensionId,
-                                viewModel.sourceId,
-                                viewModel.novelUrl,
-                                ch.url
-                            )
-                        }
-                    },
-                    onContinueMenuClick = { showContinueDropdown = true },
-                    modifier = Modifier.align(Alignment.BottomCenter)
+                    onRefresh = { viewModel.load() },
+                    onReadChapter = { ch ->
+                        onReadChapter(
+                            viewModel.extensionId,
+                            viewModel.sourceId,
+                            viewModel.novelUrl,
+                            ch.url
+                        )
+                    }
                 )
             }
         }

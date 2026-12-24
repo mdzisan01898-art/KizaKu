@@ -72,6 +72,14 @@ import okhttp3.Request
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import com.kestrel.pluginhost.kizaku.ZakuMangaSourceAdapter
+import com.kestrel.pluginhost.kizaku.ZakuRuntime
+import com.kestrel.pluginhost.kizaku.isMangaCategory
+import com.kestrel.pluginhost.kizaku.isMangaZakuProvider
+import com.kestrel.pluginhost.kizaku.isNovelCategory
+import com.kestrel.pluginhost.kizaku.isNovelZakuProvider
+import com.kestrel.pluginhost.kizaku.toMangaExtensionMetadata
+import kotlinx.coroutines.flow.combine
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -104,7 +112,29 @@ class MangaRepositoryImpl @Inject constructor(
     private val summaryCache = ConcurrentHashMap<String, MangaSummary>()
     private val anymeXMangaProviders = ConcurrentHashMap<String, MangaSourceProvider>()
     private val scriptNovelProviders = ConcurrentHashMap<String, MangaSourceProvider>()
+    private val zakuMangaProviders = ConcurrentHashMap<String, ZakuMangaSourceAdapter>()
+    private val zakuNovelProviders = ConcurrentHashMap<String, ZakuMangaSourceAdapter>()
     private val failedLoadCooldownUntil = ConcurrentHashMap<String, Long>()
+    private val zakuExtensionsFlow = ZakuRuntime.engine(context).providersFlow
+        .map { active ->
+            zakuMangaProviders.clear()
+            zakuNovelProviders.clear()
+            buildList {
+                active.forEach { (record, provider) ->
+                    if (provider.isMangaZakuProvider() || record.isMangaCategory()) {
+                        val adapter = ZakuMangaSourceAdapter(record, provider, isNovel = false)
+                        zakuMangaProviders[adapter.extensionId] = adapter
+                        add(record.toMangaExtensionMetadata(isNovel = false))
+                    }
+                    if (provider.isNovelZakuProvider() || record.isNovelCategory()) {
+                        val adapter = ZakuMangaSourceAdapter(record, provider, isNovel = true)
+                        zakuNovelProviders[adapter.extensionId] = adapter
+                        add(record.toMangaExtensionMetadata(isNovel = true))
+                    }
+                }
+            }
+        }
+        .flowOn(ioDispatcher)
 
     // PERF: Throttle burst DB emissions, decode 2,000+ extension rows ONCE off Main Thread, and share across collectors.
     override val repositories: Flow<List<MangaRepoConfig>> =
@@ -115,9 +145,14 @@ class MangaRepositoryImpl @Inject constructor(
             .shareIn(repoScope, SharingStarted.WhileSubscribed(5_000L), replay = 1)
 
     override val extensions: Flow<List<MangaExtensionMetadata>> =
-        mangaExtensionDao.observeAll()
-            .throttleLatest(380L)
-            .map { list -> list.map { it.toDomain(json) } }
+        combine(
+            mangaExtensionDao.observeAll()
+                .throttleLatest(380L)
+                .map { list -> list.map { it.toDomain(json) } },
+            zakuExtensionsFlow
+        ) { dbExts, zakuExts ->
+            if (zakuExts.isEmpty()) dbExts else (zakuExts + dbExts).distinctBy { it.id }
+        }
             .flowOn(ioDispatcher)
             .shareIn(repoScope, SharingStarted.WhileSubscribed(5_000L), replay = 1)
 
@@ -1045,7 +1080,8 @@ class MangaRepositoryImpl @Inject constructor(
         }
 
     private fun allLoadedMangaProviders(): List<MangaSourceProvider> =
-        (extensionLoader.getAllProviders() +
+        (zakuMangaProviders.values +
+            extensionLoader.getAllProviders() +
             lnKotatsuRuntime.getAllKotatsuProviders() +
             anymeXMangaProviders.values +
             suwattePaperbackAidokuEngine.getAllMangaProviders() +
@@ -1053,7 +1089,9 @@ class MangaRepositoryImpl @Inject constructor(
             .distinctBy { it.sourceId }
 
     private fun findMangaProvider(extensionId: String, sourceId: String): MangaSourceProvider? =
-        extensionLoader.findProvider(extensionId, sourceId)
+        zakuMangaProviders[extensionId]
+            ?: zakuMangaProviders.values.firstOrNull { it.sourceId == sourceId || it.extensionId == extensionId }
+            ?: extensionLoader.findProvider(extensionId, sourceId)
             ?: lnKotatsuRuntime.findKotatsuProvider(extensionId, sourceId)
             ?: suwattePaperbackAidokuEngine.findMangaProvider(extensionId, sourceId)
             ?: seanimeRuntimeEngine.findMangaProvider(extensionId, sourceId)
@@ -1061,7 +1099,9 @@ class MangaRepositoryImpl @Inject constructor(
             ?: anymeXMangaProviders.values.firstOrNull { it.sourceId == sourceId || it.extensionId == extensionId }
 
     private fun findScriptNovelProvider(extensionId: String, sourceId: String): MangaSourceProvider? =
-        scriptNovelProviders[extensionId]
+        zakuNovelProviders[extensionId]
+            ?: zakuNovelProviders.values.firstOrNull { it.sourceId == sourceId || it.extensionId == extensionId }
+            ?: scriptNovelProviders[extensionId]
             ?: scriptNovelProviders.values.firstOrNull { it.sourceId == sourceId || it.extensionId == extensionId }
             ?: ireaderExtensionLoader.findProvider(extensionId, sourceId)
             ?: extensionLoader.findNovelProvider(extensionId, sourceId)
@@ -1383,6 +1423,9 @@ class MangaRepositoryImpl @Inject constructor(
     private suspend fun resolveNovelTarget(sourceId: String, loadError: Throwable?): NovelTarget? {
         fun matchNow(): NovelTarget? {
             // Pass 1: Match unique extensionId FIRST so providers with duplicate names across engines never collide.
+            zakuNovelProviders[sourceId]?.let { return NovelTarget.Script(it) }
+            zakuNovelProviders.values.firstOrNull { it.extensionId == sourceId || it.sourceId == sourceId }
+                ?.let { return NovelTarget.Script(it) }
             lnKotatsuRuntime.getAllNovelSources().firstOrNull { it.extensionId == sourceId }
                 ?.let { return NovelTarget.Ln(it) }
             scriptNovelProviders[sourceId]?.let { return NovelTarget.Script(it) }
@@ -1528,6 +1571,7 @@ class MangaRepositoryImpl @Inject constructor(
             is IReaderNovelProvider -> scriptSource.loadNovelChapterContent(chapter)
             is TsundokuNovelSourceProvider -> scriptSource.loadNovelChapterContent(chapter)
             is SuwattePaperbackAidokuEngine.NovelCapableProvider -> scriptSource.loadNovelChapterContent(chapter)
+            is ZakuMangaSourceAdapter -> scriptSource.loadNovelChapterContent(chapter)
             else -> Result.failure(IllegalStateException("Unsupported novel provider ${scriptSource.name}"))
         }
     }

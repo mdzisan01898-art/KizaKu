@@ -58,6 +58,23 @@ object KestrelImageLoading {
         }
     }
 
+    /**
+     * Upgrades known low/medium thumbnail CDN URLs (TMDB w185..w780, AniList /medium/, /large/)
+     * to HD/original resolution for full-bleed hero covers and detail headers.
+     */
+    fun upgradeToHdImageUrl(rawUrl: String?): String? {
+        val clean = normalizeImageUrl(rawUrl) ?: return null
+        return when {
+            clean.contains("image.tmdb.org/t/p/", ignoreCase = true) ->
+                clean.replace(Regex("/t/p/(?:w(?:154|185|300|342|500|780))/", RegexOption.IGNORE_CASE), "/t/p/original/")
+            clean.contains("s4.anilist.co/file/anilistcdn/media/", ignoreCase = true) && clean.contains("/medium/") ->
+                clean.replace("/medium/", "/large/")
+            clean.contains("media.kitsu.io/", ignoreCase = true) ->
+                clean.replace("/small.", "/large.").replace("/medium.", "/large.")
+            else -> clean
+        }
+    }
+
     fun install(context: Context, okHttpClient: OkHttpClient) {
         install(context) { okHttpClient }
     }
@@ -235,20 +252,25 @@ fun rememberKestrelImageRequest(
     headers: Map<String, String> = emptyMap(),
     width: Int = 512,
     height: Int = 512,
-    crossfade: Boolean = false
+    crossfade: Boolean = false,
+    hdQuality: Boolean = false
 ): ImageRequest? {
     val context = LocalContext.current
-    val cleanUrl = KestrelImageLoading.normalizeImageUrl(url)
-    return remember(cleanUrl, headers, width, height, crossfade) {
+    val cleanUrl = if (hdQuality) {
+        KestrelImageLoading.upgradeToHdImageUrl(url)
+    } else {
+        KestrelImageLoading.normalizeImageUrl(url)
+    }
+    return remember(cleanUrl, headers, width, height, crossfade, hdQuality) {
         if (cleanUrl == null) {
             null
         } else {
             ImageRequest.Builder(context)
                 .data(cleanUrl)
                 .size(width, height)
-                .precision(Precision.INEXACT)
+                .precision(if (hdQuality) Precision.EXACT else Precision.INEXACT)
                 .allowHardware(true)
-                .allowRgb565(true)
+                .allowRgb565(!hdQuality)
                 .crossfade(if (crossfade) 90 else 0)
                 .apply {
                     if (headers.isNotEmpty()) {

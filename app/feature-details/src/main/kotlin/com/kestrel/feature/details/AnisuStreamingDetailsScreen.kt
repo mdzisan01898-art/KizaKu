@@ -329,8 +329,9 @@ fun AnisuStreamingDetailsScreen(
                     val heroImageReq = rememberKestrelImageRequest(
                         url = heroPreferredUrl,
                         headers = details.posterHeaders,
-                        width = 1080,
-                        height = 1080
+                        width = 1440,
+                        height = 1920,
+                        hdQuality = true
                     )
                     val heroBlurDp = when (stage.blurScope) {
                         AtelierDetailBlurScope.HEADER_ONLY -> (stage.blurAmountPx.coerceIn(0, 40) * 0.28f).dp

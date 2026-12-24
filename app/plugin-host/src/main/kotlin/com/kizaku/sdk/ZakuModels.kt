@@ -4,7 +4,9 @@ enum class ZakuMediaType {
     MOVIE,
     SERIES,
     ANIME,
-    LIVE
+    LIVE,
+    MANGA,
+    NOVEL
 }
 
 data class ZakuIconMedia(
@@ -81,6 +83,27 @@ data class ZakuVideoStream(
     val isHls: Boolean = url.contains(".m3u8", ignoreCase = true),
     val headers: Map<String, String> = emptyMap(),
     val subtitles: List<ZakuSubtitleTrack> = emptyList()
+)
+
+data class ZakuChapter(
+    val id: String,
+    val number: Double,
+    val name: String,
+    val url: String,
+    val dateUploadMs: Long = 0L
+)
+
+data class ZakuMangaPage(
+    val index: Int,
+    val imageUrl: String,
+    val headers: Map<String, String> = emptyMap()
+)
+
+data class ZakuNovelContent(
+    val chapterTitle: String,
+    val paragraphs: List<String>,
+    val nextChapterUrl: String? = null,
+    val prevChapterUrl: String? = null
 )
 
 data class ZakuPluginManifest(

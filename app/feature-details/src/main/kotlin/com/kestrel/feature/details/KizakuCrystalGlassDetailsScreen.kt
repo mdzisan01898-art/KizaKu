@@ -539,7 +539,7 @@ internal fun KizakuBoxedDetails(
                                     items(details.recommendations) { rec ->
                                         Column(Modifier.width(120.dp).clickable { onOpenRecommendation(rec) }) {
                                             AsyncImage(
-                                                model = rememberKestrelImageRequest(rec.posterUrl, rec.posterHeaders),
+                                                model = rememberKestrelImageRequest(rec.posterUrl, rec.posterHeaders, 400, 600, hdQuality = true),
                                                 contentDescription = rec.title,
                                                 contentScale = ContentScale.Crop,
                                                 modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp))
@@ -692,7 +692,13 @@ private fun BoxedHero(
 
     Box(Modifier.fillMaxWidth().height(heroHeight)) {
         AsyncImage(
-            model = rememberKestrelImageRequest(details.posterUrl ?: details.backdropUrl, details.posterHeaders),
+            model = rememberKestrelImageRequest(
+                url = details.posterUrl ?: details.backdropUrl,
+                headers = details.posterHeaders,
+                width = 1440,
+                height = 1920,
+                hdQuality = true
+            ),
             contentDescription = details.title,
             contentScale = ContentScale.Crop,
             alignment = Alignment.TopCenter,
@@ -725,7 +731,13 @@ private fun BoxedHero(
             ) {
                 if (!details.logoUrl.isNullOrBlank()) {
                     AsyncImage(
-                        model = rememberKestrelImageRequest(details.logoUrl, details.posterHeaders),
+                        model = rememberKestrelImageRequest(
+                            url = details.logoUrl,
+                            headers = details.posterHeaders,
+                            width = 1080,
+                            height = 360,
+                            hdQuality = true
+                        ),
                         contentDescription = details.title,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxWidth(0.8f).height(104.dp)

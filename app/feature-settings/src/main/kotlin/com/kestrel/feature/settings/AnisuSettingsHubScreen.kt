@@ -888,6 +888,7 @@ fun AnisuSettingsHubScreen(
                 AuraSettingsRoute.KIZAKU_REPOS -> Box(modifier = Modifier.fillMaxSize()) {
                     KizakuReposContent(
                         modifier = Modifier.fillMaxSize(),
+                        blurSettings = settings.frostedBlur,
                         contentPadding = PaddingValues(
                             top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 76.dp,
                             start = 16.dp,

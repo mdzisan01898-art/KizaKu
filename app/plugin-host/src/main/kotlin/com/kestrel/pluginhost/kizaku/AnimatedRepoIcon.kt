@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -38,6 +39,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import coil3.compose.AsyncImage
+import com.kestrel.core.designsystem.KestrelTheme
 
 /** Repo / provider / developer icon: fallback image first, optional muted looping video on top. */
 @OptIn(UnstableApi::class)
@@ -64,14 +66,21 @@ fun AnimatedRepoIcon(
 
     val shouldPlayVideo = allowVideoPlayback && !videoUrl.isNullOrBlank() && !hasVideoError
 
+    val colors = KestrelTheme.colors
     Box(
         modifier = modifier
             .size(size)
             .clip(shape)
-            .background(Color(0xFF121824))
-            .border(1.dp, Color(0xFF1E293B), shape),
+            .background(colors.surfaceHigh)
+            .border(1.dp, colors.borderSubtle, shape),
         contentAlignment = Alignment.Center
     ) {
+        Icon(
+            imageVector = Icons.Outlined.Extension,
+            contentDescription = null,
+            tint = colors.accent.copy(alpha = 0.7f),
+            modifier = Modifier.size(size * 0.45f)
+        )
         if (!media?.imageUrl.isNullOrBlank()) {
             AsyncImage(
                 model = media?.imageUrl,

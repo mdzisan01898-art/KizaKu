@@ -1,8 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.pluginhost
 
+import android.content.Context
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.transform
+import kotlinx.coroutines.launch
+import com.kestrel.pluginhost.kizaku.ZakuRuntime
+import com.kestrel.pluginhost.kizaku.ZakuSourceProviderAdapter
+import com.kestrel.pluginhost.kizaku.isVideoCategory
+import com.kestrel.pluginhost.kizaku.isVideoZakuProvider
 import com.kestrel.core.di.IoDispatcher
 import com.kestrel.domain.model.PluginMetadata
 import com.kestrel.domain.model.ProviderSettingField
@@ -78,12 +87,15 @@ class CompositePluginRuntimeLoader @Inject constructor(
     private val unifiedRuntimeEngineRegistry: UnifiedRuntimeEngineRegistry,
     private val torrentEngine: KestrelTorrentStreamingEngine,
     private val builtInSourceProvider: BuiltInSourceProvider,
+    @ApplicationContext private val appContext: Context,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) : PluginRuntimeLoader {
 
     private val _otherConfigurableIds = MutableStateFlow<Set<String>>(emptySet())
     private val _localHomeReloadRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
     private val pendingReloadPluginIds = Collections.synchronizedSet(HashSet<String>())
+    private val zakuScope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val registeredZakuVideoIds = Collections.synchronizedSet(HashSet<String>())
 
     init {
         // Always register the keyless "Built-in" provider (TMDB web + AniList + 4KHDHub + AniKoto + AnimeSalt)
@@ -91,6 +103,34 @@ class CompositePluginRuntimeLoader @Inject constructor(
         adapterRegistry.register(builtInSourceProvider)
         BuiltInCatalogBridge.onCustomRowsChanged = {
             _localHomeReloadRequests.tryEmit(Unit)
+        }
+        // Automatically load installed .zaku video/movie/anime providers and keep them synced
+        // with the Home provider selection bar whenever users install or remove one.
+        val zakuEngine = ZakuRuntime.engine(appContext)
+        zakuScope.launch {
+            zakuEngine.reloadAllInstalled()
+        }
+        zakuScope.launch {
+            zakuEngine.providersFlow.collect { activeList ->
+                val nextIds = HashSet<String>()
+                activeList.forEach { (record, provider) ->
+                    if (provider.isVideoZakuProvider() || record.isVideoCategory()) {
+                        val adapter = ZakuSourceProviderAdapter(record, provider)
+                        adapterRegistry.register(adapter)
+                        nextIds.add(adapter.providerId)
+                    }
+                }
+                val stale = synchronized(registeredZakuVideoIds) {
+                    val removed = registeredZakuVideoIds.filter { it !in nextIds }
+                    registeredZakuVideoIds.clear()
+                    registeredZakuVideoIds.addAll(nextIds)
+                    removed
+                }
+                stale.forEach { adapterRegistry.unregisterByPlugin(it) }
+                if (nextIds.isNotEmpty() || stale.isNotEmpty()) {
+                    _localHomeReloadRequests.tryEmit(Unit)
+                }
+            }
         }
     }
 

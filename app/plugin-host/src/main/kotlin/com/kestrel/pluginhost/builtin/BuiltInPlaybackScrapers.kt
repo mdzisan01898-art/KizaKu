@@ -24,6 +24,9 @@ import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
+import javax.crypto.Cipher
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -57,6 +60,7 @@ class BuiltInPlaybackScrapers @Inject constructor(
         const val FOURK_HDHUB_BASE = "https://4khdhub.lol"
         const val ANIMESALT_BASE = "https://animesalt.cx"
         const val ANIKOTO_BASE = "https://anikoto.cz"
+        const val GOGOANIME_BUZZ_BASE = "https://gogoanime.buzz"
         const val NINEANIME_NU_BASE = "https://9anime.nu"
         const val BOLLYFLIX_BASE = "https://new.bollyflix.ng"
         const val VEGAMOVIES_BASE = "https://vegamovieshd.buzz"
@@ -64,7 +68,11 @@ class BuiltInPlaybackScrapers @Inject constructor(
         const val ANIMEDEKHO_BASE = "https://animedekho.tv"
         const val YOMI_BASE = "https://yomi.to"
         const val BLAKITE_BASE = "https://www.blakiteanime.buzz"
+        const val BLAKITE_API_ALL = "https://blakiteapi.xyz/api/getAllAnime.php"
         const val BILIBILI_BASE = "https://www.bilibili.tv"
+
+        private const val MEGAPLAY_ENC_KEY = "i?LMTAx0Q6,:}50U"
+        private const val MEGAPLAY_ENC_IV = "W0;27ToaUpl_P%'c"
 
         private const val MOBILE_CHROME_UA =
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
@@ -114,6 +122,9 @@ class BuiltInPlaybackScrapers @Inject constructor(
             add(async(Dispatchers.IO) {
                 runCatching { scrapeVegaMovies(title, year, season, episode, emit) }
             })
+            add(async(Dispatchers.IO) {
+                runCatching { scrapeBlakiteAnime(title, season, episode, emit) }
+            })
 
             if (isAnime) {
                 add(async(Dispatchers.IO) {
@@ -126,13 +137,13 @@ class BuiltInPlaybackScrapers @Inject constructor(
                     runCatching { scrapeAniKoto(title, episode, emit) }
                 })
                 add(async(Dispatchers.IO) {
+                    runCatching { scrapeGogoAnimeBuzz(title, episode, emit) }
+                })
+                add(async(Dispatchers.IO) {
                     runCatching { scrapeAnimeDrive(title, season, episode, emit) }
                 })
                 add(async(Dispatchers.IO) {
                     runCatching { scrapeAnimeDekho(title, season, episode, emit) }
-                })
-                add(async(Dispatchers.IO) {
-                    runCatching { scrapeBlakiteAnime(title, episode, emit) }
                 })
                 add(async(Dispatchers.IO) {
                     runCatching { scrapeYomi(title, episode, emit) }
@@ -166,9 +177,10 @@ class BuiltInPlaybackScrapers @Inject constructor(
             .map { a -> a.absUrl("href").ifBlank { "$FOURK_HDHUB_BASE${a.attr("href")}" } to a.text().ifBlank { a.attr("title") }.trim() }
             .distinctBy { it.first }
             .sortedByDescending { (_, txt) -> scoreTitleMatch(txt, title, year) }
-            .take(2)
+            .take(3)
 
-        for ((detailUrl, _) in candidates) {
+        val gmRegex = Regex("https?://greenmotors\\.[a-z]+/\\?id=[^\"'\\s<>]+")
+        for ((detailUrl, detailTitle) in candidates) {
             val detailHtml = httpGet(detailUrl, "$FOURK_HDHUB_BASE/") ?: continue
             val detailDoc = Jsoup.parse(detailHtml, FOURK_HDHUB_BASE)
             val items = detailDoc.select("div.download-item")
@@ -178,19 +190,40 @@ class BuiltInPlaybackScrapers @Inject constructor(
             } else items
 
             val gmTargets = if (matched.isNotEmpty()) {
-                matched.take(5).flatMap { item ->
-                    val label = item.selectFirst("div.download-header")?.text()?.trim() ?: item.text().take(120).trim()
-                    Regex("https://greenmotors\\.club/\\?id=[^\"'\\s<>]+").findAll(item.outerHtml())
-                        .map { it.value to label }.distinct().take(2).toList()
+                matched.take(10).flatMap { item ->
+                    val label = item.selectFirst("div.download-header")?.text()?.trim()
+                        ?: item.text().take(120).trim().ifBlank { detailTitle }
+                    gmRegex.findAll(item.outerHtml())
+                        .map { it.value.replace("&amp;", "&") to label }
+                        .distinct()
+                        .take(3)
+                        .toList()
                 }
             } else {
-                Regex("https://greenmotors\\.club/\\?id=[^\"'\\s<>]+").findAll(detailHtml)
-                    .map { it.value to "$title • Multi" }.distinct().take(4).toList()
+                gmRegex.findAll(detailHtml)
+                    .map { it.value.replace("&amp;", "&") to "$title • Multi" }
+                    .distinct()
+                    .take(10)
+                    .toList()
             }
 
+            val seenHubCloud = HashSet<String>()
             for ((gmUrl, label) in gmTargets) {
-                val hubCloudUrl = decodeGreenMotors(gmUrl) ?: continue
-                resolveHubCloudDirect(hubCloudUrl, label, "4KHDHub", onStream)
+                val targetUrl = decodeGreenMotors(gmUrl) ?: continue
+                when {
+                    targetUrl.contains("hubdrive.", true) -> {
+                        val hdHtml = httpGet(targetUrl, gmUrl) ?: continue
+                        val hcUrl = Regex("https?://hubcloud\\.[a-z]+/drive/[^\"'\\s<>]+").find(hdHtml)?.value ?: continue
+                        if (seenHubCloud.add(hcUrl)) {
+                            resolveHubCloudDirect(hcUrl, label, "4KHDHub", onStream)
+                        }
+                    }
+                    targetUrl.contains("hubcloud.", true) || targetUrl.contains("vcloud.", true) -> {
+                        if (seenHubCloud.add(targetUrl)) {
+                            resolveHubCloudDirect(targetUrl, label, "4KHDHub", onStream)
+                        }
+                    }
+                }
             }
         }
     }
@@ -406,30 +439,67 @@ class BuiltInPlaybackScrapers @Inject constructor(
         episode: Int,
         onStream: (StreamSource) -> Unit
     ) {
-        val enc = URLEncoder.encode(title.trim(), StandardCharsets.UTF_8.name())
-        val sh = httpGet("$BOLLYFLIX_BASE/?s=$enc", "$BOLLYFLIX_BASE/") ?: return
-        val sdoc = Jsoup.parse(sh, BOLLYFLIX_BASE)
+        val cleanTitle = title.replace(Regex("[:\\-–—]+"), " ").replace(Regex("\\s+"), " ").trim()
+        val encPath = URLEncoder.encode(cleanTitle, StandardCharsets.UTF_8.name()).replace("+", "%20")
+        val encQuery = URLEncoder.encode(cleanTitle, StandardCharsets.UTF_8.name())
+        val searchUrls = listOf(
+            "$BOLLYFLIX_BASE/search/$encPath",
+            "$BOLLYFLIX_BASE/?s=$encQuery"
+        )
 
-        val posts = sdoc.select("article a[href], h2 a[href]")
-            .map { it.absUrl("href") to (it.attr("title").ifBlank { it.text() }).trim() }
-            .filter { (u, _) -> u.startsWith(BOLLYFLIX_BASE) && !u.contains("/search/") && !u.contains("/feed/") && !u.contains("/category/") }
-            .distinctBy { it.first }
-            .sortedByDescending { (_, txt) -> scoreTitleMatch(txt, title, year) }
-            .take(2)
+        val collectedPosts = LinkedHashMap<String, String>()
+        for (su in searchUrls) {
+            val sh = httpGet(su, "$BOLLYFLIX_BASE/") ?: continue
+            val sdoc = Jsoup.parse(sh, BOLLYFLIX_BASE)
+            sdoc.select("article a[href], h2 a[href], h3 a[href]").forEach { a ->
+                val href = a.absUrl("href").trim()
+                val txt = (a.attr("title").ifBlank { a.text() }).trim()
+                if (href.startsWith(BOLLYFLIX_BASE) &&
+                    !href.contains("/search/") &&
+                    !href.contains("/feed/") &&
+                    !href.contains("/category/") &&
+                    !href.contains("/tag/") &&
+                    !href.contains("/page/") &&
+                    href != "$BOLLYFLIX_BASE/" &&
+                    txt.isNotBlank()
+                ) {
+                    collectedPosts.putIfAbsent(href, txt)
+                }
+            }
+            if (collectedPosts.isNotEmpty()) break
+        }
+
+        val posts = collectedPosts.entries
+            .map { it.key to it.value }
+            .sortedByDescending { (_, txt) ->
+                val cleaned = txt.replace(Regex("^download\\s+", RegexOption.IGNORE_CASE), "")
+                scoreTitleMatch(cleaned, cleanTitle, year)
+            }
+            .filter { (_, txt) ->
+                val cleaned = txt.replace(Regex("^download\\s+", RegexOption.IGNORE_CASE), "")
+                scoreTitleMatch(cleaned, cleanTitle, year) >= 15
+            }
+            .take(3)
+
+        val dlRegex = Regex(
+            "https?://(?:dl\\.fastdlserver\\.[^\"'\\s<>]+|fastdl\\.[^\"'\\s<>]+|fxlinks\\.[^\"'\\s<>]+|new\\d*\\.gdflix\\.[^\"'\\s<>]+|gdflix\\.[^\"'\\s<>]+|hubcloud\\.[^\"'\\s<>]+|vcloud\\.[^\"'\\s<>]+|ozolinks\\.[^\"'\\s<>]+)[^\"'\\s<>]*",
+            RegexOption.IGNORE_CASE
+        )
 
         for ((postUrl, postTitle) in posts) {
             val ph = httpGet(postUrl, "$BOLLYFLIX_BASE/") ?: continue
-            val fastLinks = Regex("https?://(?:dl\\.fastdlserver\\.site|fastdl\\.[^\"'\\s<>]+|fxlinks\\.[^\"'\\s<>]+|new\\d*\\.gdflix\\.[^\"'\\s<>]+|hubcloud\\.[^\"'\\s<>]+)[^\"'\\s<>]*")
-                .findAll(ph)
+            val fastLinks = dlRegex.findAll(ph)
                 .map { it.value.replace("&amp;", "&") }
                 .distinct()
-                .take(4)
+                .take(8)
                 .toList()
 
             for (dlUrl in fastLinks) {
                 when {
-                    dlUrl.contains("hubcloud", true) -> resolveHubCloudDirect(dlUrl, postTitle, "BollyFlix", onStream)
-                    else -> resolveGdFlixOrFastDl(dlUrl, postUrl, postTitle, "BollyFlix", onStream)
+                    dlUrl.contains("hubcloud", true) || dlUrl.contains("vcloud", true) ->
+                        resolveHubCloudDirect(dlUrl, postTitle, "BollyFlix", onStream)
+                    else ->
+                        resolveGdFlixOrFastDl(dlUrl, postUrl, postTitle, "BollyFlix", onStream)
                 }
             }
         }
@@ -551,8 +621,17 @@ class BuiltInPlaybackScrapers @Inject constructor(
     ) {
         val html = httpGet(embedUrl, siteReferer) ?: return
         val dataId = Regex("data-id=\"(\\d+)\"").find(html)?.groupValues?.get(1) ?: return
+        val baseHost = runCatching {
+            val u = URI(embedUrl)
+            "${u.scheme}://${u.authority}"
+        }.getOrDefault("https://megaplay.buzz")
+
+        // Try getSourcesNew first (current live endpoint), then fall back to getSources.
         val srcRaw = httpGetWithHeaders(
-            "https://megaplay.buzz/stream/getSources?id=$dataId",
+            "$baseHost/stream/getSourcesNew?id=$dataId",
+            mapOf("Referer" to embedUrl, "X-Requested-With" to "XMLHttpRequest")
+        ) ?: httpGetWithHeaders(
+            "$baseHost/stream/getSources?id=$dataId",
             mapOf("Referer" to embedUrl, "X-Requested-With" to "XMLHttpRequest")
         ) ?: return
 
@@ -568,39 +647,138 @@ class BuiltInPlaybackScrapers @Inject constructor(
             }.orEmpty()
 
             val directSources = mutableListOf<String>()
-            val sourcesEl = root["sources"]
-            when {
-                sourcesEl is kotlinx.serialization.json.JsonObject ->
-                    sourcesEl["file"]?.jsonPrimitive?.contentOrNull?.let { directSources += it }
-                sourcesEl is kotlinx.serialization.json.JsonArray ->
-                    sourcesEl.forEach { el ->
-                        el.jsonObject["file"]?.jsonPrimitive?.contentOrNull?.let { directSources += it }
-                    }
+            // 1. Decrypt current AES-256-CBC `enc` payload (returns {"file":"https://.../master.m3u8"})
+            root["enc"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let { encVal ->
+                decryptMegaPlayEnc(encVal)?.let { directSources += it }
             }
-            // Fallback: check unpacked scripts inside embed page for direct .m3u8
+            // 2. Legacy plain `sources` fallback
+            if (directSources.isEmpty()) {
+                val sourcesEl = root["sources"]
+                when {
+                    sourcesEl is kotlinx.serialization.json.JsonObject ->
+                        sourcesEl["file"]?.jsonPrimitive?.contentOrNull?.let { directSources += it }
+                    sourcesEl is kotlinx.serialization.json.JsonArray ->
+                        sourcesEl.forEach { el ->
+                            el.jsonObject["file"]?.jsonPrimitive?.contentOrNull?.let { directSources += it }
+                        }
+                }
+            }
+            // 3. Unpacked script fallback
             if (directSources.isEmpty()) {
                 DIRECT_MEDIA_REGEX.findAll(unpackDeanEdwards(html)).forEach { directSources += it.value.replace("\\/", "/") }
             }
 
+            val streamHeaders = mapOf("Referer" to "$baseHost/", "Origin" to baseHost)
             for (m3u8 in directSources.distinct()) {
                 if (!isDirectPlayableUrl(m3u8)) continue
                 onStream(
                     StreamSource(
-                        id = "builtin_anikoto_${dataId}_${m3u8.hashCode()}",
+                        id = "builtin_mp_${dataId}_${m3u8.hashCode()}",
                         providerId = BuiltInMetadataClient.PROVIDER_ID,
                         providerName = BuiltInMetadataClient.PROVIDER_NAME,
                         extractorName = extractorName,
                         url = m3u8,
                         qualityLabel = "1080p",
-                        qualityScore = 1090,
+                        qualityScore = 1095,
                         format = if (m3u8.contains(".m3u8", true)) StreamFormat.HLS else StreamFormat.MP4,
-                        referer = "https://megaplay.buzz/",
+                        referer = "$baseHost/",
+                        headers = streamHeaders,
                         subtitles = subs,
                         languageTag = langTag,
                         releaseTitle = "$title ($langTag)",
                         isConfirmed = true
                     )
                 )
+            }
+        }
+    }
+
+    /**
+     * Decrypts MegaPlay's AES-256-CBC URL-safe Base64 `enc` payload from `getSourcesNew`.
+     * Returns the direct HLS master.m3u8 URL.
+     */
+    private fun decryptMegaPlayEnc(enc: String): String? = runCatching {
+        val std = enc.trim().replace('-', '+').replace('_', '/')
+        val padded = std + "=".repeat((4 - std.length % 4) % 4)
+        val cipherBytes = Base64.decode(padded, Base64.DEFAULT)
+
+        val keyBytes = ByteArray(32)
+        val rawKey = MEGAPLAY_ENC_KEY.toByteArray(Charsets.UTF_8)
+        System.arraycopy(rawKey, 0, keyBytes, 0, minOf(rawKey.size, 32))
+
+        val ivBytes = ByteArray(16)
+        val rawIv = MEGAPLAY_ENC_IV.toByteArray(Charsets.UTF_8)
+        System.arraycopy(rawIv, 0, ivBytes, 0, minOf(rawIv.size, 16))
+
+        val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
+        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(keyBytes, "AES"), IvParameterSpec(ivBytes))
+        val plain = String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
+        json.parseToJsonElement(plain).jsonObject["file"]?.jsonPrimitive?.contentOrNull
+            ?.takeIf { it.startsWith("http", true) }
+    }.getOrNull()
+
+    // =========================================================================
+    // 6B. GOGOANIME.BUZZ (Thousands of Anime Titles -> Sub/Dub MegaPlay HLS)
+    // =========================================================================
+
+    private fun scrapeGogoAnimeBuzz(
+        title: String,
+        episode: Int,
+        onStream: (StreamSource) -> Unit
+    ) {
+        val enc = URLEncoder.encode(title.trim(), StandardCharsets.UTF_8.name())
+        val sh = httpGet("$GOGOANIME_BUZZ_BASE/search?keyword=$enc", "$GOGOANIME_BUZZ_BASE/") ?: return
+        val sdoc = Jsoup.parse(sh, GOGOANIME_BUZZ_BASE)
+
+        val animeCandidates = sdoc.select("a[href*=/anime/]")
+            .map { it.absUrl("href") to (it.attr("title").ifBlank { it.text() }).trim() }
+            .filter { (u, _) -> u.startsWith("$GOGOANIME_BUZZ_BASE/anime/") }
+            .distinctBy { it.first }
+            .sortedByDescending { (u, txt) ->
+                val base = txt.ifBlank { u.substringAfterLast('/') }
+                scoreTitleMatch(base, title, null)
+            }
+            .take(2)
+
+        for ((animeUrl, _) in animeCandidates) {
+            val slug = animeUrl.substringAfter("/anime/").substringBefore('?').trimEnd('/')
+            val directEpUrl = "$GOGOANIME_BUZZ_BASE/episode/$slug-episode-$episode"
+            var epHtml = httpGet(directEpUrl, animeUrl)
+            var epUrl = directEpUrl
+            if (epHtml.isNullOrBlank() || (!epHtml.contains("data-video=", true) && !epHtml.contains("megaplay", true))) {
+                val ah = httpGet(animeUrl, "$GOGOANIME_BUZZ_BASE/") ?: continue
+                val adoc = Jsoup.parse(ah, GOGOANIME_BUZZ_BASE)
+                val foundEp = adoc.select("a[href*=/episode/]").firstOrNull { a ->
+                    Regex("-episode-0*$episode(?:\\D|$)").containsMatchIn(a.attr("href"))
+                }?.absUrl("href") ?: continue
+                epUrl = foundEp
+                epHtml = httpGet(epUrl, animeUrl) ?: continue
+            }
+
+            val embeds = LinkedHashMap<String, String>()
+            val epDoc = Jsoup.parse(epHtml, epUrl)
+            epDoc.select("iframe[src]").forEach { ifr ->
+                val src = ifr.attr("src").trim()
+                if (src.startsWith("http")) embeds.putIfAbsent(src, if (src.contains("/dub", true)) "English Dub" else "Sub")
+            }
+            epDoc.select("[data-video]").forEach { el ->
+                val raw = el.attr("data-video").trim()
+                val decoded = if (raw.startsWith("http")) raw else runCatching {
+                    String(Base64.decode(raw, Base64.DEFAULT), Charsets.UTF_8).trim()
+                }.getOrNull().orEmpty()
+                if (decoded.startsWith("http")) {
+                    val lang = if (decoded.contains("/dub", true) || el.text().contains("dub", true)) "English Dub" else "Sub"
+                    embeds.putIfAbsent(decoded, lang)
+                }
+            }
+
+            for ((embedUrl, langTag) in embeds.entries.take(4)) {
+                val label = "GogoAnime • ${if (langTag == "English Dub") "DUB" else "SUB"}"
+                if (embedUrl.contains("megaplay.", true) || embedUrl.contains("vidtube.", true)) {
+                    resolveMegaPlayDirect(embedUrl, epUrl, label, langTag, "$title • Ep $episode", onStream)
+                } else {
+                    resolveGenericEmbedToDirect(embedUrl, epUrl, label, langTag, "$title • Ep $episode", onStream)
+                }
             }
         }
     }
@@ -717,14 +895,83 @@ class BuiltInPlaybackScrapers @Inject constructor(
     }
 
     // =========================================================================
-    // 10. BLAKITEANIME.BUZZ (Blogger JSON Feed -> Direct/Cloud Resolver)
+    // 10. BLAKITEANIME.BUZZ / BLAKITEAPI.XYZ (Fan Dub / Hindi / Eng Dub -> Rumble 1080p HLS!)
     // =========================================================================
+
+    @Volatile private var blakiteCatalogCache: String? = null
+    @Volatile private var blakiteCatalogCachedAtMs: Long = 0L
+
+    private fun getBlakiteCatalogJson(): String? {
+        val now = System.currentTimeMillis()
+        val cached = blakiteCatalogCache
+        if (cached != null && now - blakiteCatalogCachedAtMs < 10 * 60 * 1000L) return cached
+        return httpGet(BLAKITE_API_ALL, "$BLAKITE_BASE/")?.also {
+            blakiteCatalogCache = it
+            blakiteCatalogCachedAtMs = now
+        }
+    }
 
     private fun scrapeBlakiteAnime(
         title: String,
+        season: Int,
         episode: Int,
         onStream: (StreamSource) -> Unit
     ) {
+        // 1. Primary: BlakiteAPI catalog -> Rumble direct 1080p HLS streams (Hindi/Eng/Fan Dub!)
+        getBlakiteCatalogJson()?.let { raw ->
+            runCatching {
+                val data = json.parseToJsonElement(raw).jsonObject["data"]?.jsonObject ?: return@runCatching
+                val cleanQuery = title.replace(Regex("[:\\-–—]+"), " ").replace(Regex("\\s+"), " ").trim()
+                val matches = mutableListOf<Triple<Int, String, kotlinx.serialization.json.JsonObject>>()
+                for (section in listOf("series", "movies", "dramas")) {
+                    val map = data[section]?.jsonObject ?: continue
+                    for ((_, el) in map) {
+                        val obj = el as? kotlinx.serialization.json.JsonObject ?: continue
+                        val rawTitle = obj["title"]?.jsonPrimitive?.contentOrNull ?: continue
+                        val stripped = rawTitle.replace(Regex("\\([^)]*\\)"), "").trim()
+                        val score = maxOf(
+                            scoreTitleMatch(stripped, cleanQuery, null),
+                            scoreTitleMatch(rawTitle, cleanQuery, null)
+                        )
+                        if (score >= 55) {
+                            matches += Triple(score, section, obj)
+                        }
+                    }
+                }
+                matches.sortByDescending { it.first }
+                for ((_, section, obj) in matches.take(4)) {
+                    val itemTitle = obj["title"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val langRaw = obj["language"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val langTag = when {
+                        langRaw.contains("fandub", true) || itemTitle.contains("fan dub", true) ->
+                            if (itemTitle.contains("hindi", true)) "Hindi Fan Dub" else "Fan Dub"
+                        langRaw.contains("hindi", true) || itemTitle.contains("hindi", true) -> "Hindi Dub"
+                        langRaw.contains("english dub", true) || itemTitle.contains("english dub", true) -> "English Dub"
+                        langRaw.contains("sub", true) -> "Sub"
+                        langRaw.isNotBlank() -> langRaw
+                        else -> inferLanguageTag(itemTitle)
+                    }
+
+                    val rids = mutableListOf<String>()
+                    if (section == "movies") {
+                        obj["rid"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }?.let { rids += it }
+                    } else {
+                        val seasons = obj["seasons"]?.jsonObject
+                        val targetSeason = seasons?.get(season.toString())?.jsonObject
+                            ?: seasons?.get("1")?.jsonObject
+                        val ridMap = targetSeason?.get("rid")?.jsonObject
+                        ridMap?.get(episode.toString())?.jsonPrimitive?.contentOrNull
+                            ?.takeIf { it.isNotBlank() }?.let { rids += it }
+                    }
+
+                    for (rid in rids.distinct()) {
+                        resolveRumbleDirect(rid, "Blakite • $langTag", langTag, "$itemTitle • Ep $episode", onStream)
+                    }
+                }
+            }
+        }
+
+        // 2. Secondary fallback: Blogger JSON Feed
         val enc = URLEncoder.encode(title.trim(), StandardCharsets.UTF_8.name())
         val raw = httpGet("$BLAKITE_BASE/feeds/posts/default?alt=json&max-results=8&q=$enc", "$BLAKITE_BASE/") ?: return
         runCatching {
@@ -744,6 +991,67 @@ class BuiltInPlaybackScrapers @Inject constructor(
                             else -> resolveGdFlixOrFastDl(sub, "$BLAKITE_BASE/", postTitle, "Blakite", onStream)
                         }
                     }
+            }
+        }
+    }
+
+    private fun resolveRumbleDirect(
+        rid: String,
+        extractorName: String,
+        langTag: String,
+        releaseTitle: String,
+        onStream: (StreamSource) -> Unit
+    ) {
+        val raw = httpGetWithHeaders(
+            "https://rumble.com/embedJS/u3/?request=video&ver=2&v=$rid",
+            mapOf("Referer" to "https://rumble.com/embed/$rid/", "Accept" to "application/json")
+        ) ?: return
+        runCatching {
+            val ua = json.parseToJsonElement(raw).jsonObject["ua"]?.jsonObject ?: return@runCatching
+            val hlsUrl = ua["hls"]?.jsonObject?.get("auto")?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
+            if (!hlsUrl.isNullOrBlank() && isDirectPlayableUrl(hlsUrl)) {
+                onStream(
+                    StreamSource(
+                        id = "builtin_blakite_hls_${rid}_${hlsUrl.hashCode()}",
+                        providerId = BuiltInMetadataClient.PROVIDER_ID,
+                        providerName = BuiltInMetadataClient.PROVIDER_NAME,
+                        extractorName = extractorName,
+                        url = hlsUrl,
+                        qualityLabel = "1080p",
+                        qualityScore = 1105,
+                        format = StreamFormat.HLS,
+                        referer = "https://rumble.com/",
+                        headers = mapOf("Referer" to "https://rumble.com/"),
+                        languageTag = langTag,
+                        releaseTitle = releaseTitle,
+                        isConfirmed = true
+                    )
+                )
+            }
+            val mp4Obj = ua["mp4"]?.jsonObject
+            if (mp4Obj != null) {
+                for (q in listOf("1080", "720", "480")) {
+                    val u = mp4Obj[q]?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull ?: continue
+                    if (!isDirectPlayableUrl(u)) continue
+                    onStream(
+                        StreamSource(
+                            id = "builtin_blakite_mp4_${rid}_$q",
+                            providerId = BuiltInMetadataClient.PROVIDER_ID,
+                            providerName = BuiltInMetadataClient.PROVIDER_NAME,
+                            extractorName = "$extractorName ($q)",
+                            url = u,
+                            qualityLabel = "${q}p",
+                            qualityScore = inferQualityScore("${q}p") + 35,
+                            format = StreamFormat.MP4,
+                            referer = "https://rumble.com/",
+                            headers = mapOf("Referer" to "https://rumble.com/"),
+                            languageTag = langTag,
+                            releaseTitle = releaseTitle,
+                            isConfirmed = true
+                        )
+                    )
+                    break
+                }
             }
         }
     }
@@ -774,8 +1082,8 @@ class BuiltInPlaybackScrapers @Inject constructor(
         siteTag: String,
         onStream: (StreamSource) -> Unit
     ) {
-        val hcHtml = httpGet(hubCloudUrl, "https://greenmotors.club/") ?: return
-        val phpUrl = Regex("href=\"(https://gamerxyt\\.com/hubcloud\\.php[^\"]+)\"").find(hcHtml)?.groupValues?.get(1)
+        val hcHtml = httpGet(hubCloudUrl, "https://greenmotors.cc/") ?: return
+        val phpUrl = Regex("href=\"(https://[^\"']*hubcloud\\.php[^\"]+)\"").find(hcHtml)?.groupValues?.get(1)
             ?: Regex("var\\s+url\\s*=\\s*['\"](https?://[^'\"]+)['\"]").find(hcHtml)?.groupValues?.get(1)
             ?: return
 
@@ -786,7 +1094,7 @@ class BuiltInPlaybackScrapers @Inject constructor(
         val langTag = inferLanguageTag(fileLabel)
 
         for (anchor in doc.select("a[href]")) {
-            val rawHref = anchor.attr("href").trim()
+            val rawHref = anchor.attr("href").trim().replace("&amp;", "&").replace(" ", "%20")
             if (!rawHref.startsWith("http")) continue
             val textLower = anchor.text().trim().lowercase(Locale.US)
             val hrefLower = rawHref.lowercase(Locale.US)
@@ -805,7 +1113,9 @@ class BuiltInPlaybackScrapers @Inject constructor(
                 else -> continue
             }
 
-            // CRITICAL: NEVER pass foreign Referer/Origin to Cloudflare R2 or PixelDrain signed URLs!
+            // Probe Range 0..15 WITH phpUrl Referer first (many HubCloud workers return 403 without Referer
+            // and 206 MKV with Referer!), then retry WITHOUT Referer. Automatically skips dead 403/404 links.
+            val winningHeaders = probePlayableHeaders(directUrl, phpUrl) ?: continue
             onStream(
                 StreamSource(
                     id = "builtin_${siteTag.lowercase()}_${directUrl.hashCode()}",
@@ -816,8 +1126,8 @@ class BuiltInPlaybackScrapers @Inject constructor(
                     qualityLabel = quality,
                     qualityScore = scoreBase + bonus,
                     format = format,
-                    referer = null,
-                    headers = emptyMap(),
+                    referer = winningHeaders["Referer"],
+                    headers = winningHeaders,
                     releaseTitle = fileLabel,
                     languageTag = langTag,
                     isConfirmed = true
@@ -831,43 +1141,109 @@ class BuiltInPlaybackScrapers @Inject constructor(
         referer: String,
         fileLabel: String,
         siteTag: String,
-        onStream: (StreamSource) -> Unit
+        onStream: (StreamSource) -> Unit,
+        depth: Int = 0
     ) {
+        if (depth > 2) return
         val html = httpGet(url, referer) ?: return
         val doc = Jsoup.parse(html, url)
         val quality = inferQualityLabel(fileLabel)
         val langTag = inferLanguageTag(fileLabel)
+        val visitedSubs = HashSet<String>()
 
         for (anchor in doc.select("a[href]")) {
-            val href = anchor.attr("href").trim().replace("&amp;", "&")
+            val href = anchor.absUrl("href").ifBlank { anchor.attr("href").trim() }
+                .replace("&amp;", "&")
+                .replace(" ", "%20")
             if (!href.startsWith("http")) continue
             val low = href.lowercase(Locale.US)
             when {
-                "workers.dev" in low || "r2.cloudflarestorage.com" in low || "r2.dev" in low -> {
-                    if (isDirectPlayableUrl(href)) {
-                        onStream(
-                            StreamSource(
-                                id = "builtin_${siteTag.lowercase()}_gd_${href.hashCode()}",
-                                providerId = BuiltInMetadataClient.PROVIDER_ID,
-                                providerName = BuiltInMetadataClient.PROVIDER_NAME,
-                                extractorName = "$siteTag • Workers Direct",
-                                url = href,
-                                qualityLabel = quality,
-                                qualityScore = inferQualityScore(quality) + 115,
-                                format = inferContainerFormat(href),
-                                referer = null,
-                                headers = emptyMap(),
-                                releaseTitle = fileLabel,
-                                languageTag = langTag,
-                                isConfirmed = true
-                            )
-                        )
+                // GDFlix /cloud/ and /cflare/ sub-pages host live quick.cloudpaglu.site direct MKV streams!
+                (depth < 2 && ("/cloud/" in low || "/cflare/" in low) && "gdflix." in low) -> {
+                    if (visitedSubs.add(href)) {
+                        resolveGdFlixOrFastDl(href, url, fileLabel, siteTag, onStream, depth + 1)
                     }
                 }
+                "cloudpaglu." in low || "workers.dev" in low || "r2.cloudflarestorage.com" in low || "r2.dev" in low -> {
+                    // Reject known .mkv.zip archives right away, AND verify magic bytes via Range probe
+                    if (".zip?" in low || low.endsWith(".zip")) continue
+                    if (!isDirectPlayableUrl(href)) continue
+                    val winningHeaders = probePlayableHeaders(href, url) ?: continue
+                    onStream(
+                        StreamSource(
+                            id = "builtin_${siteTag.lowercase()}_gd_${href.hashCode()}",
+                            providerId = BuiltInMetadataClient.PROVIDER_ID,
+                            providerName = BuiltInMetadataClient.PROVIDER_NAME,
+                            extractorName = if ("cloudpaglu." in low) "$siteTag • Fast Cloud" else "$siteTag • Workers Direct",
+                            url = href,
+                            qualityLabel = quality,
+                            qualityScore = inferQualityScore(quality) + if ("cloudpaglu." in low) 125 else 115,
+                            format = inferContainerFormat(href),
+                            referer = winningHeaders["Referer"],
+                            headers = winningHeaders,
+                            releaseTitle = fileLabel,
+                            languageTag = langTag,
+                            isConfirmed = true
+                        )
+                    )
+                }
                 "pixeldrain." in low -> emitPixelDrainDirect(href, fileLabel, siteTag, onStream)
-                "hubcloud." in low -> resolveHubCloudDirect(href, fileLabel, siteTag, onStream)
+                "hubcloud." in low || "vcloud." in low -> {
+                    if (visitedSubs.add(href)) {
+                        resolveHubCloudDirect(href, fileLabel, siteTag, onStream)
+                    }
+                }
             }
         }
+    }
+
+    /**
+     * Fast Range probe verifying that [url] returns HTTP 200/206 with real media bytes (NOT 403/404,
+     * NOT HTML, NOT JSON error, NOT PK ZIP archive!). Returns the working headers map (or null if dead).
+     */
+    private fun probePlayableHeaders(url: String, referer: String?): Map<String, String>? {
+        val candidates = buildList {
+            if (!referer.isNullOrBlank()) {
+                val origin = runCatching {
+                    val u = URI(referer)
+                    "${u.scheme}://${u.authority}"
+                }.getOrNull()
+                add(buildMap {
+                    put("Referer", referer)
+                    if (origin != null) put("Origin", origin)
+                })
+            }
+            add(emptyMap<String, String>())
+        }
+
+        for (hdrs in candidates) {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", MOBILE_CHROME_UA)
+                .header("Range", "bytes=0-15")
+                .apply { hdrs.forEach { (k, v) -> header(k, v) } }
+                .build()
+            val ok = runCatching {
+                okHttpClient.newCall(req).execute().use { resp ->
+                    if (resp.code != 200 && resp.code != 206) return@use false
+                    val ct = resp.header("Content-Type").orEmpty().lowercase(Locale.US)
+                    if ("text/html" in ct || "application/json" in ct || "application/zip" in ct || "x-zip" in ct) {
+                        return@use false
+                    }
+                    val head = ByteArray(16)
+                    val read = resp.body?.byteStream()?.read(head) ?: 0
+                    if (read >= 2) {
+                        // Reject PK ZIP (50 4B), HTML ('<!' / '<h'), and JSON error ('{"')
+                        if (head[0] == 0x50.toByte() && head[1] == 0x4B.toByte()) return@use false
+                        if (head[0] == '<'.code.toByte()) return@use false
+                        if (head[0] == '{'.code.toByte()) return@use false
+                    }
+                    true
+                }
+            }.getOrDefault(false)
+            if (ok) return hdrs
+        }
+        return null
     }
 
     private fun emitPixelDrainDirect(
@@ -981,7 +1357,8 @@ class BuiltInPlaybackScrapers @Inject constructor(
             ".mp4" in low ||
             ".mkv" in low ||
             ".webm" in low ||
-            "workers.dev/media/" in low ||
+            "workers.dev/" in low ||
+            "cloudpaglu." in low ||
             "r2.cloudflarestorage.com/" in low ||
             ("pixeldrain." in low && "/api/file/" in low) ||
             "r2.dev/" in low

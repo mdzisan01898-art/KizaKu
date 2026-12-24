@@ -1,9 +1,14 @@
 package com.kestrel.pluginhost.kizaku
 
 import android.content.Context
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
 import com.kizaku.sdk.ZakuProvider
 import dalvik.system.DexClassLoader
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -21,7 +26,33 @@ import java.util.zip.ZipOutputStream
 class ZakuEngine(private val context: Context) {
 
     private val mutex = Mutex()
+    private val gson = Gson()
     private val loadedProviders = ConcurrentHashMap<String, ZakuProvider>()
+    private val loadedRecords = ConcurrentHashMap<String, ZakuPluginRecord>()
+    private val _providersFlow = MutableStateFlow<List<Pair<ZakuPluginRecord, ZakuProvider>>>(emptyList())
+    val providersFlow: StateFlow<List<Pair<ZakuPluginRecord, ZakuProvider>>> = _providersFlow.asStateFlow()
+
+    private val recordsFile: File
+        get() = File(context.filesDir, "kizaku/installed_records.json").apply { parentFile?.mkdirs() }
+
+    private fun publishState() {
+        _providersFlow.value = loadedRecords.entries.mapNotNull { (id, rec) ->
+            loadedProviders[id]?.let { rec to it }
+        }
+    }
+
+    private fun saveRecordsLocked() {
+        runCatching {
+            val clean = loadedRecords.values.map { it.copy(isInstalled = true) }
+            recordsFile.writeText(gson.toJson(clean))
+        }
+    }
+
+    fun getSavedRecords(): List<ZakuPluginRecord> = runCatching {
+        if (!recordsFile.exists()) return emptyList()
+        val type = object : TypeToken<List<ZakuPluginRecord>>() {}.type
+        gson.fromJson<List<ZakuPluginRecord>>(recordsFile.readText(), type).orEmpty()
+    }.getOrDefault(emptyList())
 
     private val zakuStoreDir: File
         get() = File(context.filesDir, "kizaku/packages").apply { mkdirs() }
@@ -51,8 +82,28 @@ class ZakuEngine(private val context: Context) {
                 val targetFile = getInstalledPackageFile(record.id)
                 targetFile.writeBytes(archiveBytes)
 
-                loadFromDisk(targetFile, record)
+                val instance = loadFromDisk(targetFile, record)
+                loadedRecords[record.id] = record.copy(isInstalled = true, installedVersionCode = record.versionCode)
+                saveRecordsLocked()
+                publishState()
+                instance
             }
+        }
+    }
+
+    suspend fun reloadAllInstalled(): List<Pair<ZakuPluginRecord, ZakuProvider>> = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            for (rec in getSavedRecords()) {
+                if (loadedProviders.containsKey(rec.id)) continue
+                val file = getInstalledPackageFile(rec.id)
+                if (!file.exists()) continue
+                runCatching {
+                    loadFromDisk(file, rec)
+                    loadedRecords[rec.id] = rec.copy(isInstalled = true)
+                }
+            }
+            publishState()
+            _providersFlow.value
         }
     }
 
@@ -71,11 +122,14 @@ class ZakuEngine(private val context: Context) {
 
     fun unload(pluginId: String) {
         loadedProviders.remove(pluginId)
+        loadedRecords.remove(pluginId)
         getInstalledPackageFile(pluginId).delete()
         File(zakuOptDir, "${pluginId}_code.jar").apply {
             setWritable(true)
             delete()
         }
+        saveRecordsLocked()
+        publishState()
     }
 
     fun getActiveProviders(): List<ZakuProvider> =

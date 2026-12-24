@@ -28,7 +28,9 @@ enum class MangaPluginKind(val badge: String, val appGroupName: String) {
     AIDOKU("Aidoku", "Aidoku"),
     SEANIME_MANGA("Seanime Manga", "Seanime"),
     ECHO_MANGA("Echo Manga", "Echo"),
-    ECHO_NOVEL("Echo Novel", "Echo")
+    ECHO_NOVEL("Echo Novel", "Echo"),
+    ZAKU_MANGA("Kizaku (.zaku)", "Kizaku"),
+    ZAKU_NOVEL("Kizaku (.zaku)", "Kizaku")
 }
 
 @Serializable
@@ -75,6 +77,10 @@ data class MangaExtensionMetadata(
 ) {
     val pluginKind: MangaPluginKind
         get() = when {
+            packageName.startsWith("zaku.novel.") || apkUrl.startsWith("zaku-novel://", ignoreCase = true) ->
+                MangaPluginKind.ZAKU_NOVEL
+            packageName.startsWith("zaku.manga.") || apkUrl.startsWith("zaku-manga://", ignoreCase = true) ->
+                MangaPluginKind.ZAKU_MANGA
             packageName.startsWith("suwatte.novel.") || apkUrl.startsWith("suwatte-novel://", ignoreCase = true) ->
                 MangaPluginKind.SUWATTE_NOVEL
             packageName.startsWith("suwatte.") || apkUrl.endsWith(".stt", ignoreCase = true) || apkUrl.startsWith("suwatte://", ignoreCase = true) ->
@@ -122,7 +128,8 @@ data class MangaExtensionMetadata(
             pluginKind == MangaPluginKind.TSUNDOKU ||
             pluginKind == MangaPluginKind.SUWATTE_NOVEL ||
             pluginKind == MangaPluginKind.PAPERBACK_NOVEL ||
-            pluginKind == MangaPluginKind.ECHO_NOVEL
+            pluginKind == MangaPluginKind.ECHO_NOVEL ||
+            pluginKind == MangaPluginKind.ZAKU_NOVEL
 }
 
 @Serializable
