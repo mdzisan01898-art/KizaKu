@@ -3502,7 +3502,7 @@ private fun ServerSearchSettingsContent(
  * Live GitHub Updates Dashboard (Extra #4):
  * - Displays Total Download count, Stars, Current vs Latest version & Check Update CTA
  * - Displays Structured Release Changelog (Added / Fixed / Changed) + per-release downloads
- * - Displays Full Recent GitHub Commit History from 1m-Jihad/Kizaku-
+ * - Displays Full Recent GitHub Commit History from mdzisan01898-art/KizaKu
  */
 @Composable
 private fun UpdatesSettingsContent(
@@ -3545,7 +3545,7 @@ private fun UpdatesSettingsContent(
                             Text("Kizaku $appVersionName", color = KestrelTheme.colors.textPrimary, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                             Text(
                                 text = overview?.latestVersion?.takeIf { it.isNotBlank() }?.let { "Latest on GitHub: $it" }
-                                    ?: "1m-Jihad/Kizaku-",
+                                    ?: "mdzisan01898-art/KizaKu",
                                 color = KestrelTheme.colors.textSecondary,
                                 fontSize = 13.sp
                             )
@@ -3683,7 +3683,7 @@ private fun UpdatesSettingsContent(
 
         // 5. Recent GitHub Commits
         if (overview != null && overview.commits.isNotEmpty()) {
-            item { SettingsSectionLabel("RECENT COMMITS (1m-Jihad/Kizaku-)") }
+            item { SettingsSectionLabel("RECENT COMMITS (mdzisan01898-art/KizaKu)") }
             item {
                 AnisuFrostedCard(blurSettings = settings.frostedBlur, modifier = Modifier.fillMaxWidth()) {
                     Column {

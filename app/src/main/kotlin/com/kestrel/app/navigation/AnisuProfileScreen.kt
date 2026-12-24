@@ -967,7 +967,7 @@ fun AnisuProfileScreen(
             confirmButton = {
                 TextButton(onClick = {
                     showHelpDialog = false
-                    openBrowser("https://github.com/1m-Jihad/Kizaku-#readme")
+                    openBrowser("https://github.com/mdzisan01898-art/KizaKu#readme")
                 }) {
                     Text("Open Docs", color = accent)
                 }

@@ -2,11 +2,11 @@
 
 <img src="assets/banner.png" alt="KizaKu" width="100%">
 
-[![Stars](https://img.shields.io/github/stars/1m-Jihad/Kizaku-?style=for-the-badge&color=facc15)](https://github.com/1m-Jihad/Kizaku-/stargazers)
+[![Stars](https://img.shields.io/github/stars/mdzisan01898-art/KizaKu?style=for-the-badge&color=facc15)](https://github.com/mdzisan01898-art/KizaKu/stargazers)
 [![Telegram](https://img.shields.io/badge/Telegram-Join-26a5e4?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/KiazkuOfficials)
 ![Android](https://img.shields.io/badge/Android-Kotlin-3ddc84?style=for-the-badge&logo=android&logoColor=white)
 
-**[Download](https://github.com/1m-Jihad/Kizaku-/releases/latest)** · **[Report a bug](#reporting-a-bug)** · **[Screenshots](#screenshots)** · **[Features](#features)** · **[Sources](#supported-ecosystems)** · **[Community](#support--community)**
+**[Download](https://github.com/mdzisan01898-art/KizaKu/releases/latest)** · **[Report a bug](#reporting-a-bug)** · **[Screenshots](#screenshots)** · **[Features](#features)** · **[Sources](#supported-ecosystems)** · **[Community](#support--community)**
 
 </div>
 
@@ -17,7 +17,7 @@
 Need help, found a bug or want to request a feature? Join the KizaKu Telegram group.
 
 - Telegram: https://t.me/KiazkuOfficials
-- Issues: https://github.com/1m-Jihad/Kizaku-/issues
+- Issues: https://github.com/mdzisan01898-art/KizaKu/issues
 - Pull requests are welcome. Fork the repository, make the fix and open a pull request.
 
 ## Reporting a bug
@@ -49,7 +49,7 @@ Need help, found a bug or want to request a feature? Join the KizaKu Telegram gr
 
 ## Installing the app
 
-The latest APK is on the [latest release page](https://github.com/1m-Jihad/Kizaku-/releases/latest). Download it on your phone and open it (allow **Install unknown apps**).
+The latest APK is on the [latest release page](https://github.com/mdzisan01898-art/KizaKu/releases/latest). Download it on your phone and open it (allow **Install unknown apps**).
 
 ## Add extensions
 
@@ -146,14 +146,14 @@ Jellyfin · Emby · Plex · Komga · Kavita · WebDAV
 
 <div align="center">
 
-<img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2F1m-Jihad%2FKizaku-%2Fbadges%2Fvisitors.json&style=for-the-badge" alt="Unique visitors">
+<img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fmdzisan01898-art%2FKizaKu%2Fbadges%2Fvisitors.json&style=for-the-badge" alt="Unique visitors">
 
 </div>
 
 ## Contributors
 
-<a href="https://github.com/1m-Jihad/Kizaku-/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=1m-Jihad/Kizaku-" alt="Contributors">
+<a href="https://github.com/mdzisan01898-art/KizaKu/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=mdzisan01898-art/KizaKu" alt="Contributors">
 </a>
 
 ## Disclaimer

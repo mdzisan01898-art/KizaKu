@@ -727,7 +727,7 @@ fun KestrelAnisuShellHost(
                     showingDrawer = false
                     runCatching {
                         context.startActivity(
-                            Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/1m-Jihad/Kizaku-"))
+                            Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/mdzisan01898-art/KizaKu"))
                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         )
                     }.onFailure {

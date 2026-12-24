@@ -86,7 +86,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.concurrent.TimeUnit
 
 /**
- * Schema for `live_broadcast.json` hosted in the owner's GitHub repository (`1m-Jihad/Kizaku-`).
+ * Schema for `live_broadcast.json` hosted in the owner's GitHub repository (`mdzisan01898-art/KizaKu`).
  * Only the repository owner can edit this file on GitHub; all app users receive updates live
  * on app launch and whenever returning to Home without needing to install a new APK.
  */
@@ -126,7 +126,7 @@ data class KizakuLiveSignalUiState(
 
 /**
  * Owner-controlled GitHub Live Signal manager.
- * Fetches `live_broadcast.json` directly from GitHub (`1m-Jihad/Kizaku-` main branch) with
+ * Fetches `live_broadcast.json` directly from GitHub (`mdzisan01898-art/KizaKu` main branch) with
  * jsDelivr CDN fallback and cache-busting so owner edits go live immediately for every user.
  */
 object KizakuLiveSignalStore {
@@ -135,9 +135,9 @@ object KizakuLiveSignalStore {
     private const val KEY_CACHED_JSON = "cached_live_signal_json"
 
     private const val GITHUB_RAW_URL =
-        "https://raw.githubusercontent.com/1m-Jihad/Kizaku-/main/live_broadcast.json"
+        "https://raw.githubusercontent.com/mdzisan01898-art/KizaKu/main/live_broadcast.json"
     private const val JSDELIVR_FALLBACK_URL =
-        "https://cdn.jsdelivr.net/gh/1m-Jihad/Kizaku-@main/live_broadcast.json"
+        "https://cdn.jsdelivr.net/gh/mdzisan01898-art/KizaKu@main/live_broadcast.json"
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -752,7 +752,7 @@ data class KizakuLiveRecommendationsUiState(
 
 /**
  * Live Community Recommendations sync engine.
- * - Fetches live recommendations from `1m-Jihad/Kizaku-` (`live_recommendations.json` + jsDelivr CDN
+ * - Fetches live recommendations from `mdzisan01898-art/KizaKu` (`live_recommendations.json` + jsDelivr CDN
  *   cache-busted) and any optional shared WatchParty / Community relay URL configured by the user.
  * - Publishes user-submitted Circle Recommendations to the live community relay (or public Gist if
  *   configured) so recommendations are visible live across users on Home and Community Standings.
@@ -763,9 +763,9 @@ object KizakuLiveRecommendationsStore {
     private const val KEY_CUSTOM_FEED_URL = "custom_live_recommendations_feed_url"
 
     private const val GITHUB_RAW_URL =
-        "https://raw.githubusercontent.com/1m-Jihad/Kizaku-/main/live_recommendations.json"
+        "https://raw.githubusercontent.com/mdzisan01898-art/KizaKu/main/live_recommendations.json"
     private const val JSDELIVR_FALLBACK_URL =
-        "https://cdn.jsdelivr.net/gh/1m-Jihad/Kizaku-@main/live_recommendations.json"
+        "https://cdn.jsdelivr.net/gh/mdzisan01898-art/KizaKu@main/live_recommendations.json"
 
     private val json = Json {
         ignoreUnknownKeys = true
