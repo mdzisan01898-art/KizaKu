@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -81,6 +82,8 @@ class AppPreferences @Inject constructor(
 
     private object Keys {
         val DISCLAIMER_ACCEPTED = booleanPreferencesKey("disclaimer_accepted")
+        val TELEGRAM_POPUP_DONT_SHOW = booleanPreferencesKey("telegram_popup_dont_show_again")
+        val TELEGRAM_POPUP_LAST_VERSION = intPreferencesKey("telegram_popup_last_shown_version")
         val DEFAULT_SPEED = floatPreferencesKey("default_playback_speed")
         val PLAYER_ORIENTATION_MODE = stringPreferencesKey("player_orientation_mode")
         val SERVER_SEARCH_SETTINGS = stringPreferencesKey("server_search_settings_json")
@@ -109,6 +112,14 @@ class AppPreferences @Inject constructor(
 
     val disclaimerAccepted: Flow<Boolean> = context.kestrelDataStore.data
         .map { prefs -> prefs[Keys.DISCLAIMER_ACCEPTED] ?: false }
+        .distinctUntilChanged()
+
+    val telegramPopupDontShowAgain: Flow<Boolean> = context.kestrelDataStore.data
+        .map { prefs -> prefs[Keys.TELEGRAM_POPUP_DONT_SHOW] ?: false }
+        .distinctUntilChanged()
+
+    val telegramPopupLastShownVersion: Flow<Int> = context.kestrelDataStore.data
+        .map { prefs -> prefs[Keys.TELEGRAM_POPUP_LAST_VERSION] ?: -1 }
         .distinctUntilChanged()
 
     override val defaultPlaybackSpeed: Flow<Float> = context.kestrelDataStore.data
@@ -321,6 +332,15 @@ class AppPreferences @Inject constructor(
     suspend fun acceptDisclaimer() {
         context.kestrelDataStore.edit { prefs ->
             prefs[Keys.DISCLAIMER_ACCEPTED] = true
+        }
+    }
+
+    suspend fun markTelegramPopupShown(versionCode: Int, dontShowAgain: Boolean) {
+        context.kestrelDataStore.edit { prefs ->
+            prefs[Keys.TELEGRAM_POPUP_LAST_VERSION] = versionCode
+            if (dontShowAgain) {
+                prefs[Keys.TELEGRAM_POPUP_DONT_SHOW] = true
+            }
         }
     }
 

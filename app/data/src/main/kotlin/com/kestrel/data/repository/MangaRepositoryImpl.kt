@@ -110,7 +110,10 @@ class MangaRepositoryImpl @Inject constructor(
     private var defaultReposSeededVerified = false
     private val loadMutex = Mutex()
     private val repoScope = CoroutineScope(SupervisorJob() + ioDispatcher)
-    private val summaryCache = ConcurrentHashMap<String, MangaSummary>()
+    private val summaryCache = object : LinkedHashMap<String, MangaSummary>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, MangaSummary>?): Boolean =
+            size > MAX_SUMMARY_CACHE_ENTRIES
+    }
     private val anymeXMangaProviders = ConcurrentHashMap<String, MangaSourceProvider>()
     private val scriptNovelProviders = ConcurrentHashMap<String, MangaSourceProvider>()
     private val zakuMangaProviders = ConcurrentHashMap<String, MangaSourceProvider>()
@@ -833,10 +836,12 @@ class MangaRepositoryImpl @Inject constructor(
     override suspend fun uninstallExtension(extensionId: String) = withContext(ioDispatcher) {
         val current = mangaExtensionDao.getById(extensionId)?.toDomain(json) ?: return@withContext
         sourceRepoHandlerEngine.unloadExtension(current)
-        current.sources.forEach { src ->
-            summaryCache.keys.removeIf { k -> k.startsWith("${src.id}||") }
+        synchronized(summaryCache) {
+            current.sources.forEach { src ->
+                summaryCache.keys.removeIf { k -> k.startsWith("${src.id}||") }
+            }
+            summaryCache.keys.removeIf { k -> k.startsWith("${current.packageName}||") || k.startsWith("${extensionId}||") }
         }
-        summaryCache.keys.removeIf { k -> k.startsWith("${current.packageName}||") || k.startsWith("${extensionId}||") }
         extensionLoader.unloadExtension(extensionId)
         ireaderExtensionLoader.unloadExtension(extensionId)
         lnKotatsuRuntime.unload(extensionId)
@@ -1212,8 +1217,10 @@ class MangaRepositoryImpl @Inject constructor(
         }
         val rows = mutableListOf<MangaSectionRow>()
         providerResults.forEach { (provider, pop, lat) ->
+            if (rows.size >= MAX_HOME_MANGA_ROWS) return@forEach
             pop.getOrNull()?.takeIf { it.items.isNotEmpty() }?.let { page ->
-                cacheSummaries(page.items)
+                val cappedItems = page.items.take(MAX_ITEMS_PER_MANGA_ROW)
+                cacheSummaries(cappedItems)
                 rows.add(
                     MangaSectionRow(
                         id = "${provider.sourceId}_pop",
@@ -1221,13 +1228,15 @@ class MangaRepositoryImpl @Inject constructor(
                         sourceId = provider.sourceId,
                         sourceName = provider.name,
                         browseMode = MangaBrowseMode.POPULAR,
-                        items = page.items,
+                        items = cappedItems,
                         hasNextPage = page.hasNextPage
                     )
                 )
             }
+            if (rows.size >= MAX_HOME_MANGA_ROWS) return@forEach
             lat?.getOrNull()?.takeIf { it.items.isNotEmpty() }?.let { page ->
-                cacheSummaries(page.items)
+                val cappedItems = page.items.take(MAX_ITEMS_PER_MANGA_ROW)
+                cacheSummaries(cappedItems)
                 rows.add(
                     MangaSectionRow(
                         id = "${provider.sourceId}_lat",
@@ -1235,7 +1244,7 @@ class MangaRepositoryImpl @Inject constructor(
                         sourceId = provider.sourceId,
                         sourceName = provider.name,
                         browseMode = MangaBrowseMode.LATEST,
-                        items = page.items,
+                        items = cappedItems,
                         hasNextPage = page.hasNextPage
                     )
                 )
@@ -1260,9 +1269,10 @@ class MangaRepositoryImpl @Inject constructor(
         ensureInstalledExtensionsLoadedInternal()
         val provider = findMangaProvider(extensionId, sourceId)
             ?: return Result.failure(IllegalStateException("Manga source is not loaded"))
-        val seed = summaryCache["${sourceId}||${mangaUrl}"]
-            ?: summaryCache["${provider.sourceId}||${mangaUrl}"]
-            ?: sourceRepoHandlerEngine.getCachedSummary(sourceId, mangaUrl)
+        val seed = synchronized(summaryCache) {
+            summaryCache["${sourceId}||${mangaUrl}"]
+                ?: summaryCache["${provider.sourceId}||${mangaUrl}"]
+        } ?: sourceRepoHandlerEngine.getCachedSummary(sourceId, mangaUrl)
             ?: MangaSummary(
             id = "$sourceId:$mangaUrl",
             extensionId = extensionId,
@@ -1542,8 +1552,10 @@ class MangaRepositoryImpl @Inject constructor(
         }
         val scriptSource = findScriptNovelProvider(extensionId, sourceId)
             ?: return Result.failure(IllegalStateException("Novel source is not loaded"))
-        val cached = summaryCache["${sourceId}||${novelUrl}"]
-            ?: summaryCache["${scriptSource.sourceId}||${novelUrl}"]
+        val cached = synchronized(summaryCache) {
+            summaryCache["${sourceId}||${novelUrl}"]
+                ?: summaryCache["${scriptSource.sourceId}||${novelUrl}"]
+        }
             ?: sourceRepoHandlerEngine.getCachedSummary(sourceId, novelUrl)
             ?: MangaSummary(
             id = "${scriptSource.sourceId}:${novelUrl.hashCode()}",
@@ -1714,7 +1726,9 @@ class MangaRepositoryImpl @Inject constructor(
     }
 
     private fun cacheSummaries(items: List<MangaSummary>) {
-        items.forEach { summaryCache["${it.sourceId}||${it.url}"] = it }
+        synchronized(summaryCache) {
+            items.forEach { summaryCache["${it.sourceId}||${it.url}"] = it }
+        }
         sourceRepoHandlerEngine.cacheSummaries(items)
     }
 
@@ -1763,7 +1777,8 @@ class MangaRepositoryImpl @Inject constructor(
                         if (!lnKotatsuRuntime.isLoaded(ext.id)) {
                             val f = ext.localApkPath?.let(::File)
                             if (f != null && f.exists() && f.length() > 32L) {
-                                lnKotatsuRuntime.registerNovelPlugin(ext, f)
+                                runCatching { lnKotatsuRuntime.registerNovelPlugin(ext, f) }
+                                    .onFailure { lastError = it }
                             } else {
                                 runCatching { installLnReaderPlugin(ext) }
                                     .onFailure { lastError = it }
@@ -1773,7 +1788,8 @@ class MangaRepositoryImpl @Inject constructor(
                     MangaPluginKind.KOTATSU -> {
                         if (!lnKotatsuRuntime.isLoaded(ext.id)) {
                             val f = ext.localApkPath?.let(::File)?.takeIf { it.exists() }
-                            lnKotatsuRuntime.registerKotatsuParser(ext, f)
+                            runCatching { lnKotatsuRuntime.registerKotatsuParser(ext, f) }
+                                .onFailure { lastError = it }
                         }
                     }
                     MangaPluginKind.ANIYOMI,
@@ -1881,4 +1897,10 @@ class MangaRepositoryImpl @Inject constructor(
             }
             lastError?.let { Result.failure(it) }
         }
+
+    private companion object {
+        const val MAX_SUMMARY_CACHE_ENTRIES = 500
+        const val MAX_HOME_MANGA_ROWS = 24
+        const val MAX_ITEMS_PER_MANGA_ROW = 36
+    }
 }

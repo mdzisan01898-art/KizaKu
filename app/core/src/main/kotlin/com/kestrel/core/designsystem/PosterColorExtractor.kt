@@ -48,6 +48,10 @@ object PosterColorExtractor {
         return cache[clean]
     }
 
+    fun clearMemoryCache() {
+        cache.clear()
+    }
+
     suspend fun extractDominantColor(
         context: Context,
         imageUrl: String?,

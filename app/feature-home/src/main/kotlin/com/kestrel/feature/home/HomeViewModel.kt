@@ -938,14 +938,23 @@ class HomeViewModel @Inject constructor(
                 val merged = appendPageItems(current.rows, incomingRows)
                 val addedAny = merged.sumOf { it.items.size } > current.rows.sumOf { it.items.size }
                 if (addedAny) {
-                    allCachedRows = appendPageItems(allCachedRows, incomingRows)
+                    allCachedRows = capCatalogRows(
+                        appendPageItems(allCachedRows, incomingRows),
+                        maxRows = if (providerFilter != null) MAX_CACHED_ROWS_SINGLE_PROVIDER else MAX_TOTAL_CACHED_ROWS,
+                        maxItemsPerRow = MAX_ITEMS_PER_ROW_PAGINATED
+                    )
+                }
+                val finalMerged = if (addedAny) {
+                    capCatalogRows(merged, MAX_CACHED_ROWS_SINGLE_PROVIDER, MAX_ITEMS_PER_ROW_PAGINATED)
+                } else {
+                    current.rows
                 }
                 _uiState.update {
                     it.copy(
                         isLoadingMore = false,
                         currentCatalogPage = if (addedAny) nextPage else current.currentCatalogPage,
-                        hasMoreCatalogPages = addedAny && nextPage < 15,
-                        rows = merged
+                        hasMoreCatalogPages = addedAny && nextPage < 15 && finalMerged.size < MAX_TOTAL_CACHED_ROWS,
+                        rows = finalMerged
                     )
                 }
             }
@@ -1045,7 +1054,17 @@ class HomeViewModel @Inject constructor(
                 }
                 .collect { result ->
                     if (result.rows.isNotEmpty()) {
-                        allCachedRows = allCachedRows.filterNot { it.providerId == result.providerId } + result.rows
+                        val trimmedIncoming = result.rows
+                            .take(MAX_CACHED_ROWS_SINGLE_PROVIDER)
+                            .map { row ->
+                                if (row.items.size > MAX_ITEMS_PER_ROW) row.copy(items = row.items.take(MAX_ITEMS_PER_ROW))
+                                else row
+                            }
+                        allCachedRows = capCatalogRows(
+                            allCachedRows.filterNot { it.providerId == result.providerId } + trimmedIncoming,
+                            maxRows = if (selectedAtStart != null) MAX_CACHED_ROWS_SINGLE_PROVIDER else MAX_TOTAL_CACHED_ROWS,
+                            maxItemsPerRow = MAX_ITEMS_PER_ROW
+                        )
                     }
                     allCachedErrors = if (result.errorMessage != null) {
                         allCachedErrors + (result.providerId to "${result.providerName}: ${result.errorMessage}")
@@ -1078,9 +1097,10 @@ class HomeViewModel @Inject constructor(
                 filterRows(snapshotFallbackRows, finalFilter)
             }
             if (allCachedRows.isNotEmpty()) {
-                snapshotFallbackRows = allCachedRows
+                snapshotFallbackRows = capCatalogRows(allCachedRows, MAX_SNAPSHOT_ROWS, MAX_SNAPSHOT_ITEMS_PER_ROW)
+                val toSave = snapshotFallbackRows
                 launch(Dispatchers.IO) {
-                    saveCatalogSnapshotToDisk(allCachedRows)
+                    saveCatalogSnapshotToDisk(toSave)
                 }
             }
             _uiState.update {
@@ -1220,6 +1240,18 @@ class HomeViewModel @Inject constructor(
         const val HOME_CATALOG_CACHE_FILE = "home_catalog_cache_v1.json"
         const val MAX_SNAPSHOT_ROWS = 16
         const val MAX_SNAPSHOT_ITEMS_PER_ROW = 20
+        const val MAX_CACHED_ROWS_SINGLE_PROVIDER = 24
+        const val MAX_TOTAL_CACHED_ROWS = 48
+        const val MAX_ITEMS_PER_ROW = 48
+        const val MAX_ITEMS_PER_ROW_PAGINATED = 96
+    }
+
+    private fun capCatalogRows(
+        rows: List<CatalogRow>,
+        maxRows: Int,
+        maxItemsPerRow: Int
+    ): List<CatalogRow> = rows.take(maxRows).map { row ->
+        if (row.items.size > maxItemsPerRow) row.copy(items = row.items.take(maxItemsPerRow)) else row
     }
 
     private fun filterRows(rows: List<CatalogRow>, providerId: String?): List<CatalogRow> =

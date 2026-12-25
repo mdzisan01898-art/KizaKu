@@ -306,7 +306,10 @@ class LoadedNovelSource(
     @Volatile
     private var cachedScriptCode: String? = null
 
-    private val coverCache = ConcurrentHashMap<String, String>()
+    private val coverCache = object : LinkedHashMap<String, String>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
+            size > 300
+    }
 
     // Fast bounded HTTP client for fallback HTML scraping so unreachable/blocked sites fail
     // quickly instead of hanging for 25-35s per candidate URL.
@@ -432,10 +435,10 @@ class LoadedNovelSource(
         return items.map { item ->
             val current = item.coverUrl?.takeIf { it.isNotBlank() }
             if (current != null) {
-                coverCache[item.url] = current
+                synchronized(coverCache) { coverCache[item.url] = current }
                 item
             } else {
-                val cached = coverCache[item.url]
+                val cached = synchronized(coverCache) { coverCache[item.url] }
                 if (!cached.isNullOrBlank()) item.copy(coverUrl = cached) else item
             }
         }
@@ -1072,7 +1075,7 @@ private class KestrelKotatsuLoaderContext(
         .followRedirects(true)
         .followSslRedirects(true)
         .apply {
-            val ctx = HikariApp.mainActivity ?: HikariApp.instance
+            val ctx = runCatching { HikariApp.instance.applicationContext }.getOrNull()
             if (ctx != null && interceptors().none { it is CloudflareInterceptor }) {
                 addInterceptor(
                     CloudflareInterceptor(ctx) { KestrelCookieJar.getEffectiveUserAgent() }
@@ -1175,8 +1178,14 @@ class RealKotatsuMangaSourceProvider(
         loaderContext.newParserInstance(parserSource)
     }
 
-    private val mangaCache = ConcurrentHashMap<String, KtManga>()
-    private val chapterCache = ConcurrentHashMap<String, KtChapter>()
+    private val mangaCache = object : LinkedHashMap<String, KtManga>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, KtManga>?): Boolean =
+            size > MAX_KT_MANGA_CACHE
+    }
+    private val chapterCache = object : LinkedHashMap<String, KtChapter>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, KtChapter>?): Boolean =
+            size > MAX_KT_CHAPTER_CACHE
+    }
 
     override val name: String = parserSource.title
     override val lang: String = parserSource.locale.ifBlank { "all" }
@@ -1239,8 +1248,10 @@ class RealKotatsuMangaSourceProvider(
     }
 
     private fun mapKtManga(m: KtManga, hdrs: Map<String, String>): MangaSummary {
-        mangaCache[m.url] = m
-        if (m.publicUrl.isNotBlank()) mangaCache[m.publicUrl] = m
+        synchronized(mangaCache) {
+            mangaCache[m.url] = m
+            if (m.publicUrl.isNotBlank()) mangaCache[m.publicUrl] = m
+        }
         val cover = (m.largeCoverUrl ?: m.coverUrl)?.takeIf { it.isNotBlank() }
         val ratingOut = if (m.rating in 0.01f..1.0f) (m.rating * 5.0) else null
         return MangaSummary(
@@ -1264,7 +1275,7 @@ class RealKotatsuMangaSourceProvider(
             val offset = ((page - 1).coerceAtLeast(0)) * 20
             val list = parser.getList(offset, pickPopularSortOrder(), MangaListFilter.EMPTY)
             val hdrs = buildHeadersMap()
-            val items = list.map { mapKtManga(it, hdrs) }.distinctBy { it.url }
+            val items = list.asSequence().map { mapKtManga(it, hdrs) }.distinctBy { it.url }.take(MAX_MANGA_PAGE_ITEMS).toList()
             MangaCatalogPage(items = items, hasNextPage = items.size >= 10)
         }
     }
@@ -1274,7 +1285,7 @@ class RealKotatsuMangaSourceProvider(
             val offset = ((page - 1).coerceAtLeast(0)) * 20
             val list = parser.getList(offset, pickLatestSortOrder(), MangaListFilter.EMPTY)
             val hdrs = buildHeadersMap()
-            val items = list.map { mapKtManga(it, hdrs) }.distinctBy { it.url }
+            val items = list.asSequence().map { mapKtManga(it, hdrs) }.distinctBy { it.url }.take(MAX_MANGA_PAGE_ITEMS).toList()
             MangaCatalogPage(items = items, hasNextPage = items.size >= 10)
         }
     }
@@ -1284,23 +1295,27 @@ class RealKotatsuMangaSourceProvider(
             val offset = ((page - 1).coerceAtLeast(0)) * 20
             val list = parser.getList(offset, pickSearchSortOrder(), MangaListFilter(query = query.trim()))
             val hdrs = buildHeadersMap()
-            val items = list.map { mapKtManga(it, hdrs) }.distinctBy { it.url }
+            val items = list.asSequence().map { mapKtManga(it, hdrs) }.distinctBy { it.url }.take(MAX_MANGA_PAGE_ITEMS).toList()
             MangaCatalogPage(items = items, hasNextPage = items.size >= 10)
         }
     }
 
     override suspend fun getDetails(manga: MangaSummary): Result<MangaDetails> = withContext(ioDispatcher) {
         runCatching {
-            val seed = mangaCache[manga.url] ?: reconstructKtManga(manga)
+            val seed = synchronized(mangaCache) { mangaCache[manga.url] } ?: reconstructKtManga(manga)
             val detailed = parser.getDetails(seed)
-            mangaCache[detailed.url] = detailed
-            if (detailed.publicUrl.isNotBlank()) mangaCache[detailed.publicUrl] = detailed
+            synchronized(mangaCache) {
+                mangaCache[detailed.url] = detailed
+                if (detailed.publicUrl.isNotBlank()) mangaCache[detailed.publicUrl] = detailed
+            }
             val hdrs = buildHeadersMap()
 
             val chapters = detailed.chapters.orEmpty().mapIndexed { idx, ch ->
                 val chId = stableHash("$sourceId:${ch.id}:${ch.url}")
-                chapterCache[ch.url] = ch
-                chapterCache[chId] = ch
+                synchronized(chapterCache) {
+                    chapterCache[ch.url] = ch
+                    chapterCache[chId] = ch
+                }
                 val displayName = ch.title?.trim()?.takeIf { it.isNotBlank() } ?: buildString {
                     if (ch.volume > 0) append("Vol. ${ch.volume} ")
                     if (ch.number > 0f) {
@@ -1346,9 +1361,9 @@ class RealKotatsuMangaSourceProvider(
 
     override suspend fun getPages(chapter: MangaChapter): Result<List<MangaPage>> = withContext(ioDispatcher) {
         runCatching {
-            val ktChapter = chapterCache[chapter.id]
-                ?: chapterCache[chapter.url]
-                ?: KtChapter(
+            val ktChapter = synchronized(chapterCache) {
+                chapterCache[chapter.id] ?: chapterCache[chapter.url]
+            } ?: KtChapter(
                     id = chapter.url.hashCode().toLong(),
                     title = chapter.name,
                     number = chapter.chapterNumber,
@@ -1402,6 +1417,12 @@ class RealKotatsuMangaSourceProvider(
             chapters = null,
             source = parserSource
         )
+    }
+
+    private companion object {
+        const val MAX_KT_MANGA_CACHE = 250
+        const val MAX_KT_CHAPTER_CACHE = 500
+        const val MAX_MANGA_PAGE_ITEMS = 60
     }
 }
 

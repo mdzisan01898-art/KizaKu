@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.core.designsystem
 
+import android.app.ActivityManager
 import android.content.Context
 import android.os.Process
 import androidx.compose.runtime.Composable
@@ -85,7 +86,10 @@ object KestrelImageLoading {
         // on Application.onCreate() main thread -> eliminates cold-start lag.
         SingletonImageLoader.setSafe {
             val tvLowRam = TvDisplayPerformanceController.isLowRamTv(appCtx)
-            val memPercent = if (tvLowRam) 0.16 else 0.28
+            val phoneLowRam = runCatching {
+                (appCtx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
+            }.getOrDefault(false)
+            val memPercent = if (tvLowRam || phoneLowRam) 0.14 else 0.18
             val imageThreadCounter = AtomicInteger(0)
             // Keep decode/network workers at background priority so Compose UI & RenderThread
             // never miss a 6.25ms frame deadline on 160Hz displays.
@@ -115,8 +119,8 @@ object KestrelImageLoading {
             val imageHttpClient = okHttpProvider().newBuilder()
                 .dispatcher(
                     Dispatcher(imageExecutor).apply {
-                        maxRequests = 40
-                        maxRequestsPerHost = 10
+                        maxRequests = 28
+                        maxRequestsPerHost = 8
                     }
                 )
                 .addInterceptor { chain ->
@@ -147,7 +151,7 @@ object KestrelImageLoading {
                 .diskCache {
                     DiskCache.Builder()
                         .directory(File(appCtx.cacheDir, "image_cache"))
-                        .maxSizeBytes(300L * 1024L * 1024L)
+                        .maxSizeBytes(200L * 1024L * 1024L)
                         .build()
                 }
                 .crossfade(false)
@@ -197,6 +201,10 @@ object KestrelImageLoading {
     ) {
         val cleanUrl = normalizeImageUrl(url) ?: return
         val appCtx = context.applicationContext
+        val lowRam = runCatching {
+            (appCtx.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.isLowRamDevice == true
+        }.getOrDefault(false)
+        if (lowRam) return
         runCatching {
             val req = ImageRequest.Builder(appCtx)
                 .data(cleanUrl)

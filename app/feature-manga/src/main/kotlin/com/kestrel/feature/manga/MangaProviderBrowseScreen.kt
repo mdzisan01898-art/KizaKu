@@ -57,15 +57,12 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import coil3.compose.SubcomposeAsyncImage
-import coil3.compose.SubcomposeAsyncImageContent
+import coil3.compose.AsyncImage
 import com.kestrel.core.designsystem.CinematicContentReveal
 import com.kestrel.core.designsystem.KizakuGridSkeleton
 import com.kestrel.core.designsystem.EmptyStateView
 import com.kestrel.core.designsystem.GlassSearchField
 import com.kestrel.core.designsystem.KestrelTheme
-import com.kestrel.core.designsystem.hikariPosterGlow
-import com.kestrel.core.designsystem.rememberHikariPosterGlowColor
 import com.kestrel.core.designsystem.rememberKestrelFling
 import com.kestrel.core.designsystem.rememberKestrelImageRequest
 import com.kestrel.domain.model.MangaBrowseMode
@@ -105,9 +102,13 @@ class MangaProviderBrowseViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val sourceId: String =
-        URLDecoder.decode(savedStateHandle.get<String>("sourceId").orEmpty(), "UTF-8")
+        savedStateHandle.get<String>("sourceId").orEmpty().let { raw ->
+            runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
+        }
     private val sourceName: String =
-        URLDecoder.decode(savedStateHandle.get<String>("sourceName").orEmpty(), "UTF-8")
+        savedStateHandle.get<String>("sourceName").orEmpty().let { raw ->
+            runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
+        }
     private val isNovel: Boolean = savedStateHandle.get<Boolean>("isNovel") ?: false
 
     private val _uiState = MutableStateFlow(
@@ -239,10 +240,11 @@ class MangaProviderBrowseViewModel @Inject constructor(
                 _uiState.update { cur ->
                     val existing = cur.items.asSequence().map { it.id }.toHashSet()
                     val added = page.items.filter { it.id !in existing }
+                    val merged = (cur.items + added).take(MAX_BROWSE_ITEMS)
                     cur.copy(
-                        items = cur.items + added,
+                        items = merged,
                         currentPage = nextPage,
-                        hasNextPage = page.hasNextPage && added.isNotEmpty(),
+                        hasNextPage = page.hasNextPage && added.isNotEmpty() && merged.size < MAX_BROWSE_ITEMS,
                         isLoadingMore = false
                     )
                 }
@@ -250,6 +252,10 @@ class MangaProviderBrowseViewModel @Inject constructor(
                 _uiState.update { it.copy(isLoadingMore = false, hasNextPage = false) }
             }
         }
+    }
+
+    private companion object {
+        const val MAX_BROWSE_ITEMS = 360
     }
 }
 
@@ -494,12 +500,7 @@ private fun ProviderMangaGrid(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxSize()
     ) {
-        items(distinctItems, key = { it.id }) { item ->
-            val glowColor by rememberHikariPosterGlowColor(
-                imageUrl = item.coverUrl,
-                enabled = posterDisplay.hikariGlow,
-                headers = item.coverHeaders
-            )
+        items(distinctItems, key = { it.id }, contentType = { "manga_grid_card" }) { item ->
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -510,54 +511,31 @@ private fun ProviderMangaGrid(
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(0.68f)
-                        .hikariPosterGlow(
-                            glowColor = glowColor,
-                            cornerRadius = 12.dp,
-                            enabled = posterDisplay.hikariGlow
-                        )
                         .clip(RoundedCornerShape(12.dp))
                         .background(surface)
-                        .border(
-                            1.dp,
-                            if (posterDisplay.hikariGlow) glowColor.copy(alpha = 0.55f) else border,
-                            RoundedCornerShape(12.dp)
-                        )
+                        .border(1.dp, border, RoundedCornerShape(12.dp)),
+                    contentAlignment = Alignment.Center
                 ) {
+                    Icon(
+                        imageVector = Icons.Outlined.AutoStories,
+                        contentDescription = null,
+                        tint = textMuted.copy(alpha = 0.35f),
+                        modifier = Modifier.size(22.dp)
+                    )
                     val req = rememberKestrelImageRequest(
                         url = item.coverUrl,
                         headers = item.coverHeaders,
-                        width = 300,
-                        height = 440
+                        width = 280,
+                        height = 410
                     )
-                    SubcomposeAsyncImage(
-                        model = req,
-                        contentDescription = item.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                        loading = {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(surface)
-                            )
-                        },
-                        error = {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(surface),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.AutoStories,
-                                    contentDescription = null,
-                                    tint = textMuted.copy(alpha = 0.5f),
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                        },
-                        success = { SubcomposeAsyncImageContent() }
-                    )
+                    if (req != null) {
+                        AsyncImage(
+                            model = req,
+                            contentDescription = item.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
 
                     item.rating?.takeIf { it > 0.0 }?.let { rating ->
                         Box(

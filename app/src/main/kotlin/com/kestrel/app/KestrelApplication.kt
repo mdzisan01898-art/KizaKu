@@ -8,6 +8,7 @@ import com.lagradost.cloudstream3.CloudStreamApp
 import com.hikari.app.HikariApp
 import com.hikari.app.net.Http
 import com.kestrel.core.designsystem.KestrelImageLoading
+import com.kestrel.core.designsystem.PosterColorExtractor
 import com.kestrel.core.download.HighSpeedDownloadManager
 import com.kestrel.core.designsystem.TvDisplayPerformanceController
 import com.kestrel.core.designsystem.isAndroidTvDevice
@@ -147,10 +148,12 @@ class KestrelApplication : HikariApp() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW &&
-            TvDisplayPerformanceController.isLowRamTv(this)
+        if (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
         ) {
             runCatching { SingletonImageLoader.get(this).memoryCache?.clear() }
+            runCatching { PosterColorExtractor.clearMemoryCache() }
         }
     }
 }

@@ -28,12 +28,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.zIndex
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -100,6 +107,9 @@ private val SeedAmber = Color(0xFFFBBF24)
 private val ErrorRed = Color(0xFFEF4444)
 
 private val RESOLUTION_OPTIONS = listOf("Any", "2160p", "1080p", "720p", "540p", "480p")
+private val ReleaseCardShape = RoundedCornerShape(12.dp)
+private val ResolutionBadgeShape = RoundedCornerShape(6.dp)
+private val TechChipShape = RoundedCornerShape(5.dp)
 
 /**
  * Redesigned Video Server / Release Selection Sheet.
@@ -185,6 +195,28 @@ internal fun ServerSelectionSheet(
     val selectedStream = remember(visibleStreams, selectedStreamId) {
         selectedStreamId?.let { id -> visibleStreams.firstOrNull { it.id == id } }
     }
+    val uniqueVisibleStreams = remember(visibleStreams) {
+        visibleStreams.distinctBy { s ->
+            s.id.ifBlank { "${s.providerId}|${s.url}|${s.extractorName}" }
+        }
+    }
+    val listState = rememberLazyListState()
+    // Prevent residual scroll/fling inside the releases list from dragging the parent
+    // ModalBottomSheet up/down and causing vertical jitter on long lists.
+    val consumeSheetScroll = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset = Offset(0f, available.y)
+
+            override suspend fun onPostFling(
+                consumed: Velocity,
+                available: Velocity
+            ): Velocity = Velocity(0f, available.y)
+        }
+    }
 
     val headerPrimary = remember(episode, title) {
         when {
@@ -209,56 +241,14 @@ internal fun ServerSelectionSheet(
         }
     }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
             .fillMaxHeight(0.92f)
             .background(SheetBg)
             .navigationBarsPadding()
     ) {
-        // Floating Error / Notice Banner at Top (matching Reference Screenshot 2)
-        AnimatedVisibility(
-            visible = !toastMessage.isNullOrBlank(),
-            enter = fadeIn() + expandVertically(),
-            exit = fadeOut() + shrinkVertically()
-        ) {
-            val isCopied = toastMessage.orEmpty().startsWith("Copied")
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xFF1A1A22))
-                    .border(1.dp, if (isCopied) SeedGreen.copy(alpha = 0.45f) else BorderSubtle, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(
-                    imageVector = if (isCopied) Icons.Outlined.CheckCircle else Icons.Outlined.ErrorOutline,
-                    contentDescription = null,
-                    tint = if (isCopied) SeedGreen else ErrorRed,
-                    modifier = Modifier.size(18.dp)
-                )
-                Text(
-                    text = toastMessage.orEmpty(),
-                    color = TextPrimary,
-                    fontSize = 13.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Icon(
-                    imageVector = Icons.Outlined.Close,
-                    contentDescription = "Dismiss",
-                    tint = TextSecondary,
-                    modifier = Modifier
-                        .size(18.dp)
-                        .clickable { onDismissToast() }
-                )
-            }
-        }
-
+        Column(modifier = Modifier.fillMaxWidth().fillMaxHeight()) {
         // Header: Episode N / Episode Title + Close X
         Row(
             modifier = Modifier
@@ -307,14 +297,16 @@ internal fun ServerSelectionSheet(
 
         // Scrollable Sheet Content (Provider Dropdown, Smart Search, Search Settings, Releases)
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f),
+                .weight(1f)
+                .nestedScroll(consumeSheetScroll),
             contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // 1. PROVIDER Dropdown Selector
-            item(key = "provider_selector") {
+            item(key = "provider_selector", contentType = "control") {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = "PROVIDER",
@@ -839,9 +831,6 @@ internal fun ServerSelectionSheet(
                     }
                 }
             } else {
-                val uniqueVisibleStreams = visibleStreams.distinctBy { s ->
-                    s.id.ifBlank { "${s.providerId}|${s.url}|${s.extractorName}" }
-                }
                 itemsIndexed(
                     items = uniqueVisibleStreams,
                     key = { _, s -> s.id.ifBlank { "${s.providerId}|${s.url}|${s.extractorName}" } },
@@ -930,6 +919,53 @@ internal fun ServerSelectionSheet(
                 }
             }
         }
+        }
+
+        // Floating toast overlaid above the list so showing/dismissing it never shifts scroll offset
+        AnimatedVisibility(
+            visible = !toastMessage.isNullOrBlank(),
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .zIndex(2f)
+        ) {
+            val isCopied = toastMessage.orEmpty().startsWith("Copied")
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xF01A1A22))
+                    .border(1.dp, if (isCopied) SeedGreen.copy(alpha = 0.45f) else BorderSubtle, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = if (isCopied) Icons.Outlined.CheckCircle else Icons.Outlined.ErrorOutline,
+                    contentDescription = null,
+                    tint = if (isCopied) SeedGreen else ErrorRed,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = toastMessage.orEmpty(),
+                    color = TextPrimary,
+                    fontSize = 13.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = "Dismiss",
+                    tint = TextSecondary,
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clickable { onDismissToast() }
+                )
+            }
+        }
     }
 }
 
@@ -942,7 +978,7 @@ private fun AuthenticReleaseCard(
     onCopyClick: () -> Unit,
     onDownloadClick: (() -> Unit)?
 ) {
-    val cardShape = RoundedCornerShape(12.dp)
+    val cardShape = ReleaseCardShape
     val primaryHeader = remember(source) {
         when {
             source.isBatch -> "Batch"
@@ -1043,9 +1079,9 @@ private fun AuthenticReleaseCard(
             if (resolutionText != null) {
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(ResolutionBadgeShape)
                         .background(Color(0xFF1E1E2A))
-                        .border(1.dp, BorderSubtle, RoundedCornerShape(6.dp))
+                        .border(1.dp, BorderSubtle, ResolutionBadgeShape)
                         .padding(horizontal = 7.dp, vertical = 2.dp)
                 ) {
                     Text(
@@ -1191,9 +1227,9 @@ private fun AuthenticReleaseCard(
                 authenticTechTags.forEach { tag ->
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(5.dp))
+                            .clip(TechChipShape)
                             .background(Color(0xFF191922))
-                            .border(1.dp, Color(0xFF2C2C38), RoundedCornerShape(5.dp))
+                            .border(1.dp, Color(0xFF2C2C38), TechChipShape)
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     ) {
                         Text(

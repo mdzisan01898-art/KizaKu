@@ -59,39 +59,47 @@ class CloudStreamAdapter(
     override suspend fun getCatalog(page: Int): Result<List<CatalogRow>> =
         sandbox.execute(
             pluginId = pluginId,
-            timeoutMs = maxOf(api.getMainPageTimeoutMs ?: 0L, 50_000L)
+            timeoutMs = maxOf(api.getMainPageTimeoutMs ?: 0L, 45_000L)
         ) {
             if (!api.hasMainPage) return@execute emptyList()
-            val sections = api.mainPage
+            val allSections = api.mainPage
                 .filter { it.name.isNotBlank() || it.data.isNotBlank() }
                 .ifEmpty { listOf(MainPageData("", "", false)) }
 
+            val safePage = page.coerceAtLeast(1)
+            val batchSections: List<MainPageData>
+            val sectionPage: Int
+            if (allSections.size > MAX_SECTIONS_PER_HOME_BATCH) {
+                val startIndex = (safePage - 1) * MAX_SECTIONS_PER_HOME_BATCH
+                if (startIndex >= allSections.size) {
+                    batchSections = allSections.take(MAX_SECTIONS_PER_HOME_BATCH)
+                    sectionPage = ((startIndex - allSections.size) / MAX_SECTIONS_PER_HOME_BATCH) + 2
+                } else {
+                    batchSections = allSections.drop(startIndex).take(MAX_SECTIONS_PER_HOME_BATCH)
+                    sectionPage = 1
+                }
+            } else {
+                batchSections = allSections
+                sectionPage = safePage
+            }
+
             val sectionErrors = Collections.synchronizedList(mutableListOf<Throwable>())
+            val completedByIndex = ConcurrentHashMap<Int, List<CatalogRow>>()
             val sectionSemaphore = Semaphore(4)
-            val rows = coroutineScope {
-                sections.map { section ->
-                    async {
-                        sectionSemaphore.withPermit {
-                            val req = MainPageRequest(
-                                name = section.name,
-                                data = section.data,
-                                horizontalImages = section.horizontalImages
-                            )
-                            var response = withTimeoutOrNull(22_000L) {
-                                try {
-                                    api.getMainPage(page, req)
-                                } catch (ce: CancellationException) {
-                                    throw ce
-                                } catch (t: Throwable) {
-                                    sectionErrors.add(t)
-                                    null
-                                }
-                            }
-                            if (response == null) {
-                                delay(250L)
-                                response = withTimeoutOrNull(18_000L) {
+
+            withTimeoutOrNull(CATALOG_SOFT_BUDGET_MS) {
+                coroutineScope {
+                    batchSections.mapIndexed { index, section ->
+                        async {
+                            sectionSemaphore.withPermit {
+                                val req = MainPageRequest(
+                                    name = section.name,
+                                    data = section.data,
+                                    horizontalImages = section.horizontalImages
+                                )
+                                var response = withTimeoutOrNull(18_000L) {
                                     try {
-                                        api.getMainPage(page, req)
+                                        api.getMainPage(sectionPage, req)
                                     } catch (ce: CancellationException) {
                                         throw ce
                                     } catch (t: Throwable) {
@@ -99,26 +107,54 @@ class CloudStreamAdapter(
                                         null
                                     }
                                 }
-                            }
-                            response?.items.orEmpty().map { list ->
-                                CloudStreamMappers.mapHomePageList(
-                                    list = list,
-                                    providerId = providerId,
-                                    providerName = name,
-                                    hasNext = response?.hasNext == true,
-                                    baseUrl = api.mainUrl
-                                )
+                                if (response == null) {
+                                    delay(250L)
+                                    response = withTimeoutOrNull(14_000L) {
+                                        try {
+                                            api.getMainPage(sectionPage, req)
+                                        } catch (ce: CancellationException) {
+                                            throw ce
+                                        } catch (t: Throwable) {
+                                            sectionErrors.add(t)
+                                            null
+                                        }
+                                    }
+                                }
+                                val mappedRows = response?.items.orEmpty().map { list ->
+                                    val row = CloudStreamMappers.mapHomePageList(
+                                        list = list,
+                                        providerId = providerId,
+                                        providerName = name,
+                                        hasNext = response?.hasNext == true || allSections.size > MAX_SECTIONS_PER_HOME_BATCH,
+                                        baseUrl = api.mainUrl
+                                    )
+                                    if (row.items.size > MAX_ITEMS_PER_CATALOG_ROW) {
+                                        row.copy(items = row.items.take(MAX_ITEMS_PER_CATALOG_ROW))
+                                    } else row
+                                }.filter { it.items.isNotEmpty() }
+                                if (mappedRows.isNotEmpty()) {
+                                    completedByIndex[index] = mappedRows
+                                }
                             }
                         }
-                    }
-                }.awaitAll().flatten().filter { it.items.isNotEmpty() }
+                    }.awaitAll()
+                }
             }
 
+            val rows = batchSections.indices.flatMap { completedByIndex[it].orEmpty() }
+                .take(MAX_ROWS_PER_PROVIDER_CALL)
             if (rows.isEmpty() && sectionErrors.isNotEmpty()) {
                 throw sectionErrors.first()
             }
             rows
         }
+
+    companion object {
+        private const val MAX_SECTIONS_PER_HOME_BATCH = 8
+        private const val MAX_ITEMS_PER_CATALOG_ROW = 50
+        private const val MAX_ROWS_PER_PROVIDER_CALL = 18
+        private const val CATALOG_SOFT_BUDGET_MS = 26_000L
+    }
 
     override suspend fun search(query: String, page: Int): Result<List<MediaSummary>> =
         sandbox.execute(pluginId = pluginId, timeoutMs = 20_000L) {

@@ -52,6 +52,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -1101,8 +1102,10 @@ fun DetailsScreen(
         }
 
         if (state.isSourceSheetOpen) {
+            val serverSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
             ModalBottomSheet(
                 onDismissRequest = viewModel::dismissSourcePicker,
+                sheetState = serverSheetState,
                 containerColor = Color(0xFF0B0B0F),
                 dragHandle = null
             ) {

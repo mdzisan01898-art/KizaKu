@@ -123,7 +123,7 @@ class HikariAdapter(
                                         providerId = providerId,
                                         providerName = name,
                                         title = cat.name.ifBlank { name },
-                                        items = items.map(::mapMediaSummary),
+                                        items = items.take(MAX_ITEMS_PER_CATALOG_ROW).map(::mapMediaSummary),
                                         hasNextPage = items.size >= 6 || allCatalogs.size > MAX_CATALOGS_PER_HOME_BATCH
                                     )
                                 }
@@ -446,7 +446,8 @@ class HikariAdapter(
     companion object {
         private const val MEDIA_PREFIX = "hikari://media/"
         private const val EPISODE_PREFIX = "hikari://ep/"
-        private const val MAX_CATALOGS_PER_HOME_BATCH = 8
+        private const val MAX_CATALOGS_PER_HOME_BATCH = 6
+        private const val MAX_ITEMS_PER_CATALOG_ROW = 50
         private const val MAX_CONCURRENT_CATALOGS = 6
         private const val PER_CATALOG_TIMEOUT_MS = 10_000L
         private const val CATALOG_SOFT_BUDGET_MS = 24_000L

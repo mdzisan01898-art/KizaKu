@@ -40,6 +40,8 @@ import androidx.lifecycle.lifecycleScope
 import com.hikari.app.HikariApp
 import com.kestrel.app.navigation.KestrelAppShell
 import com.kestrel.app.ui.FirstLaunchDisclaimerDialog
+import com.kestrel.app.ui.JoinTelegramDialog
+import com.kestrel.app.ui.KIZAKU_TELEGRAM_URL
 import com.kestrel.core.designsystem.KestrelImageLoading
 import com.kestrel.core.designsystem.KestrelPosterDisplayPrefs
 import com.kestrel.core.designsystem.KestrelTheme
@@ -234,6 +236,11 @@ class MainActivity : com.hikari.app.MainActivity() {
             ) {
                 CompositionLocalProvider(LocalDensity provides scaledDensity) {
                     val disclaimerAccepted by appPreferences.disclaimerAccepted.collectAsState(initial = true)
+                    val telegramDontShow by appPreferences.telegramPopupDontShowAgain.collectAsState(initial = true)
+                    val telegramLastShownVersion by appPreferences.telegramPopupLastShownVersion.collectAsState(
+                        initial = BuildConfig.VERSION_CODE
+                    )
+                    var telegramDismissedThisSession by remember { mutableStateOf(false) }
                     val scope = rememberCoroutineScope()
 
                     LaunchedEffect(disclaimerAccepted, isTvLayout) {
@@ -266,6 +273,43 @@ class MainActivity : com.hikari.app.MainActivity() {
                                 FirstLaunchDisclaimerDialog(
                                     onAccept = {
                                         scope.launch { appPreferences.acceptDisclaimer() }
+                                    }
+                                )
+                            } else if (
+                                startupReady &&
+                                !telegramDismissedThisSession &&
+                                !telegramDontShow &&
+                                telegramLastShownVersion != BuildConfig.VERSION_CODE
+                            ) {
+                                JoinTelegramDialog(
+                                    onJoinTelegram = { dontShowAgain ->
+                                        telegramDismissedThisSession = true
+                                        scope.launch {
+                                            appPreferences.markTelegramPopupShown(
+                                                versionCode = BuildConfig.VERSION_CODE,
+                                                dontShowAgain = dontShowAgain
+                                            )
+                                        }
+                                        runCatching {
+                                            startActivity(
+                                                Intent(Intent.ACTION_VIEW, Uri.parse(KIZAKU_TELEGRAM_URL))
+                                            )
+                                        }.onFailure {
+                                            Toast.makeText(
+                                                this@MainActivity,
+                                                "Could not open Telegram link",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    },
+                                    onDismiss = { dontShowAgain ->
+                                        telegramDismissedThisSession = true
+                                        scope.launch {
+                                            appPreferences.markTelegramPopupShown(
+                                                versionCode = BuildConfig.VERSION_CODE,
+                                                dontShowAgain = dontShowAgain
+                                            )
+                                        }
                                     }
                                 )
                             }
