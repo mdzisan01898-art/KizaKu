@@ -213,13 +213,7 @@ object KestrelImageLoading {
                 .allowHardware(true)
                 .allowRgb565(true)
                 .crossfade(false)
-                .apply {
-                    if (headers.isNotEmpty()) {
-                        val hb = NetworkHeaders.Builder()
-                        headers.forEach { (k, v) -> hb[k] = v }
-                        httpHeaders(hb.build())
-                    }
-                }
+                .apply { safeHttpHeaders(headers) }
                 .build()
             SingletonImageLoader.get(appCtx).enqueue(req)
         }
@@ -242,16 +236,32 @@ object KestrelImageLoading {
                 .allowHardware(true)
                 .allowRgb565(rgb565DecodingEnabled)
                 .crossfade(false)
-                .apply {
-                    if (headers.isNotEmpty()) {
-                        val hb = NetworkHeaders.Builder()
-                        headers.forEach { (k, v) -> hb[k] = v }
-                        httpHeaders(hb.build())
-                    }
-                }
+                .apply { safeHttpHeaders(headers) }
                 .build()
             SingletonImageLoader.get(appCtx).enqueue(req)
         }
+    }
+}
+
+private fun ImageRequest.Builder.safeHttpHeaders(headers: Map<String, String>) {
+    if (headers.isEmpty()) return
+    val hb = NetworkHeaders.Builder()
+    var added = false
+    headers.forEach { (rawKey, rawVal) ->
+        val k = rawKey.trim()
+        val v = rawVal.trim()
+        if (k.isNotEmpty() && v.isNotEmpty() &&
+            k.all { it.code in 0x21..0x7E } &&
+            v.none { it == '\r' || it == '\n' }
+        ) {
+            runCatching {
+                hb[k] = v
+                added = true
+            }
+        }
+    }
+    if (added) {
+        httpHeaders(hb.build())
     }
 }
 
@@ -281,13 +291,7 @@ fun rememberKestrelImageRequest(
                 .allowHardware(true)
                 .allowRgb565(!hdQuality)
                 .crossfade(if (crossfade) 90 else 0)
-                .apply {
-                    if (headers.isNotEmpty()) {
-                        val hb = NetworkHeaders.Builder()
-                        headers.forEach { (k, v) -> hb[k] = v }
-                        httpHeaders(hb.build())
-                    }
-                }
+                .apply { safeHttpHeaders(headers) }
                 .build()
         }
     }
@@ -317,13 +321,7 @@ fun rememberKestrelFadeRequest(
                 .allowHardware(true)
                 .allowRgb565(true)
                 .crossfade(false)
-                .apply {
-                    if (headers.isNotEmpty()) {
-                        val hb = NetworkHeaders.Builder()
-                        headers.forEach { (k, v) -> hb[k] = v }
-                        httpHeaders(hb.build())
-                    }
-                }
+                .apply { safeHttpHeaders(headers) }
                 .build()
         }
     }
@@ -351,13 +349,7 @@ fun rememberKestrelTvImageRequest(
                 .allowHardware(true)
                 .allowRgb565(useRgb565)
                 .crossfade(if (fastScroll) 0 else 80)
-                .apply {
-                    if (headers.isNotEmpty()) {
-                        val hb = NetworkHeaders.Builder()
-                        headers.forEach { (k, v) -> hb[k] = v }
-                        httpHeaders(hb.build())
-                    }
-                }
+                .apply { safeHttpHeaders(headers) }
                 .build()
         }
     }
@@ -382,11 +374,7 @@ fun rememberKestrelOriginalImageRequest(
                     if (retryNonce > 0) {
                         memoryCacheKey("${cleanUrl}_$retryNonce")
                     }
-                    if (headers.isNotEmpty()) {
-                        val hb = NetworkHeaders.Builder()
-                        headers.forEach { (k, v) -> hb[k] = v }
-                        httpHeaders(hb.build())
-                    }
+                    safeHttpHeaders(headers)
                 }
                 .build()
         }
@@ -437,13 +425,7 @@ fun buildKestrelMangaPageImageRequest(
         .allowRgb565(useRgb565)
         .crossfade(false)
         .memoryCacheKey("${cleanUrl}_${if (useOriginalSize) "orig" else effectiveWidth}_${if (superResolution) "sr" else "std"}_${normalizedTier}_$retryNonce")
-        .apply {
-            if (headers.isNotEmpty()) {
-                val hb = NetworkHeaders.Builder()
-                headers.forEach { (k, v) -> hb[k] = v }
-                httpHeaders(hb.build())
-            }
-        }
+        .apply { safeHttpHeaders(headers) }
         .build()
 }
 

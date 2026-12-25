@@ -601,7 +601,7 @@ private class DirectTachiyomiSourceProvider(
             fetchDetails = true,
             fetchChapters = true
         )
-        val resolvedManga = update.manga
+        val resolvedManga = update.manga()
         val resolvedSummary = manga.copy(
             title = resolvedManga.title.ifBlank { manga.title }.ifBlank { "Untitled" },
             coverUrl = resolveUrl(resolvedManga.thumbnail_url) ?: manga.coverUrl,
@@ -610,7 +610,7 @@ private class DirectTachiyomiSourceProvider(
             status = mapStatus(resolvedManga.status) ?: manga.status,
             description = resolvedManga.description ?: manga.description
         )
-        val chapters = update.chapters.mapIndexed { idx, ch ->
+        val chapters = update.chapters().mapIndexed { idx, ch ->
             MangaChapter(
                 id = "$sourceId:${ch.url}",
                 name = ch.name.ifBlank { "Chapter ${idx + 1}" },
@@ -624,11 +624,13 @@ private class DirectTachiyomiSourceProvider(
             summary = resolvedSummary,
             artist = resolvedManga.artist,
             description = resolvedManga.description,
-            genres = resolvedManga.genre
-                ?.split(',')
-                ?.map { it.trim() }
-                ?.filter { it.isNotEmpty() }
-                .orEmpty(),
+            genres = resolvedManga.genres.ifEmpty {
+                resolvedManga.genre
+                    ?.split(',')
+                    ?.map { it.trim() }
+                    ?.filter { it.isNotEmpty() }
+                    .orEmpty()
+            },
             chapters = chapters
         )
     }
@@ -719,6 +721,8 @@ private class DirectTachiyomiSourceProvider(
         SManga.PUBLISHING_FINISHED -> "Publishing Finished"
         SManga.CANCELLED -> "Cancelled"
         SManga.ON_HIATUS -> "On Hiatus"
+        SManga.DROPPED -> "Dropped"
+        SManga.UPCOMING -> "Upcoming"
         else -> null
     }
 }

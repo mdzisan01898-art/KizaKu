@@ -222,6 +222,9 @@ abstract class HttpSource : CatalogueSource {
         return GET(resolveUrl(url), headers)
     }
 
+    protected open suspend fun musicRequest(page: Page): Request =
+        throw UnsupportedOperationException("musicRequest not implemented")
+
     fun resolveImageRequest(page: Page): Request = imageRequest(page)
 
     // --- Legacy 1.4/1.5 hooks (kept open so older APKs link & run cleanly) ---

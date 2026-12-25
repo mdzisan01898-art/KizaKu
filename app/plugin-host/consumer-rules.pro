@@ -81,3 +81,10 @@
 -keep class org.json.** { *; }
 -keepclassmembers class org.json.** { *; }
 -dontwarn org.json.**
+
+# Keep Zstd & Brotli decompression libraries (including OkioZstd and JNI bridges) for Keiyoushi extensions
+-keep class com.squareup.zstd.** { *; }
+-keep interface com.squareup.zstd.** { *; }
+-keep class org.brotli.** { *; }
+-keep class okhttp3.brotli.** { *; }
+-keep class okhttp3.zstd.** { *; }

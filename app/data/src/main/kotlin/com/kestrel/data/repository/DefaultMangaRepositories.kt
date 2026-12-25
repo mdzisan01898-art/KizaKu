@@ -38,7 +38,7 @@ object DefaultMangaRepositories {
 
     // Aniyomi & Mihon (Wotaku default repos)
     const val KEIYOUSHI_MANGA_URL =
-        "https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.min.json"
+        "https://raw.githubusercontent.com/keiyoushi/extensions/repo/index.json"
     const val YUZONO_MANGA_URL =
         "https://raw.githubusercontent.com/yuzono/manga-repo/repo/index.min.json"
     const val YUZONO_ANIME_URL =
