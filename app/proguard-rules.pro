@@ -174,3 +174,6 @@
 -keep class fi.iki.elonen.** { *; }
 -dontwarn org.libtorrent4j.**
 -dontwarn fi.iki.elonen.**
+
+# Sherpa-ONNX (offline dubbing): native code and reflection look up these classes and fields by name
+-keep class com.k2fsa.sherpa.onnx.** { *; }

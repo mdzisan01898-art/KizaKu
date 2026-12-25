@@ -156,10 +156,13 @@ class HomeViewModel @Inject constructor(
     private var loadMoreJob: Job? = null
 
     init {
+        // The saved catalog is what the user sees first, so it does not wait for the other loads.
+        viewModelScope.launch(Dispatchers.IO) {
+            loadCatalogSnapshotFromDisk()
+        }
         viewModelScope.launch(Dispatchers.IO) {
             TmdbUserKeyStore.initialize(appContext)
             KizakuLiveRecommendationsStore.loadCached(appContext)
-            loadCatalogSnapshotFromDisk()
         }
         viewModelScope.launch {
             TmdbUserKeyStore.credentials.collect { creds ->

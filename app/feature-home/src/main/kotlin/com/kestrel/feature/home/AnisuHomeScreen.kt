@@ -83,6 +83,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
+import com.kestrel.core.designsystem.KestrelImageLoading
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -243,7 +245,7 @@ fun AnisuHomeScreen(
             val extraRows = remaining.filterNot { row ->
                 row.id.lowercase() in disabledIds || row.title.lowercase() in disabledTitles
             }
-            prioritized + extraRows
+            (prioritized + extraRows).distinctBy { "${it.providerId}_${it.id}" }
         }
 
         val context = LocalContext.current
@@ -318,6 +320,33 @@ fun AnisuHomeScreen(
                 .collect { nearEnd ->
                     if (nearEnd && hasMorePages && !isLoadingMore && !effectiveRefreshing && orderedRows.isNotEmpty()) {
                         onLoadMore()
+                    }
+                }
+        }
+
+        // PERF: load the posters of the next two rows before they scroll into view.
+        LaunchedEffect(homeListState, orderedRows, showcase.landscapeCards) {
+            val rowIndexByKey = orderedRows.withIndex()
+                .associate { (index, row) -> "${row.providerId}_${row.id}" to index }
+            snapshotFlow {
+                homeListState.layoutInfo.visibleItemsInfo
+                    .mapNotNull { rowIndexByKey[it.key as? String ?: ""] }
+                    .maxOrNull() ?: -1
+            }
+                .distinctUntilChanged()
+                .collect { lastVisibleRow ->
+                    orderedRows.drop(lastVisibleRow + 1).take(2).forEach { row ->
+                        row.items.take(4).forEach { item ->
+                            val url = if (showcase.landscapeCards) {
+                                item.backdropUrl?.takeIf { it.isNotBlank() } ?: item.posterUrl
+                            } else {
+                                item.posterUrl?.takeIf { it.isNotBlank() } ?: item.backdropUrl
+                            }
+                            KestrelImageLoading.prefetchImage(
+                                context, url, item.posterHeaders,
+                                POSTER_REQUEST_WIDTH, POSTER_REQUEST_HEIGHT
+                            )
+                        }
                     }
                 }
         }
@@ -414,7 +443,7 @@ fun AnisuHomeScreen(
                                         favoriteIds = favoriteIds,
                                         settings = settings,
                                         dynamicBackgroundEnabled = effectiveDynamicBg,
-                                        dynamicTintColor = dynamicBgColorState.value,
+                                        dynamicTintColor = dynamicBgColorState,
                                         activeProviderName = activeProviderName,
                                         unreadNotificationCount = unreadNotificationCount,
                                         onActiveHeroChanged = { media, url ->
@@ -667,7 +696,7 @@ fun AnisuHomeScreen(
                 }
 
                 itemsIndexed(
-                    orderedRows.distinctBy { "${it.providerId}_${it.id}" },
+                    orderedRows,
                     key = { _, row -> "${row.providerId}_${row.id}" },
                     contentType = { _, _ -> "catalog_row" }
                 ) { _, row ->
@@ -939,7 +968,7 @@ private fun AnisuHeroCarouselBanner(
     favoriteIds: Set<String>,
     settings: AnisuUiRedesignSettings,
     dynamicBackgroundEnabled: Boolean,
-    dynamicTintColor: Color,
+    dynamicTintColor: androidx.compose.runtime.State<Color>,
     activeProviderName: String?,
     unreadNotificationCount: Int,
     onActiveHeroChanged: (MediaSummary, String?) -> Unit,
@@ -1067,22 +1096,25 @@ private fun AnisuHeroCarouselBanner(
 
         // Deep atmospheric gradient fade blending smoothly into full-screen dynamic poster background
         val baseCanvas = when { KestrelTheme.colors.isLightTheme -> KestrelTheme.colors.canvas; settings.amoledBlack -> Color.Black; else -> Color(0xFF0A0C0F) }
-        val isDynamic = dynamicBackgroundEnabled && dynamicTintColor != Color.Transparent
-        val bottomCanvas = if (isDynamic) {
-            Color(
-                red = (baseCanvas.red * 0.42f + dynamicTintColor.red * 0.58f).coerceIn(0f, 1f),
-                green = (baseCanvas.green * 0.42f + dynamicTintColor.green * 0.58f).coerceIn(0f, 1f),
-                blue = (baseCanvas.blue * 0.42f + dynamicTintColor.blue * 0.58f).coerceIn(0f, 1f),
-                alpha = 1f
-            )
-        } else {
-            baseCanvas
-        }
+        // PERF: the tint animates every frame. Reading it in the draw phase repaints the gradient
+        // without recomposing the whole hero banner.
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
+                .drawWithCache {
+                    val tint = dynamicTintColor.value
+                    val isDynamic = dynamicBackgroundEnabled && tint != Color.Transparent
+                    val bottomCanvas = if (isDynamic) {
+                        Color(
+                            red = (baseCanvas.red * 0.42f + tint.red * 0.58f).coerceIn(0f, 1f),
+                            green = (baseCanvas.green * 0.42f + tint.green * 0.58f).coerceIn(0f, 1f),
+                            blue = (baseCanvas.blue * 0.42f + tint.blue * 0.58f).coerceIn(0f, 1f),
+                            alpha = 1f
+                        )
+                    } else {
+                        baseCanvas
+                    }
+                    val brush = Brush.verticalGradient(
                         colorStops = arrayOf(
                             0.0f to Color.Black.copy(alpha = 0.42f),
                             0.24f to Color.Transparent,
@@ -1091,7 +1123,8 @@ private fun AnisuHeroCarouselBanner(
                             1.0f to if (isDynamic) bottomCanvas.copy(alpha = 0.88f) else bottomCanvas
                         )
                     )
-                )
+                    onDrawBehind { drawRect(brush) }
+                }
         )
 
         // Top-right controls: Provider Picker + Notification Bell

@@ -89,8 +89,9 @@ object KestrelImageLoading {
             val imageThreadCounter = AtomicInteger(0)
             // Keep decode/network workers at background priority so Compose UI & RenderThread
             // never miss a 6.25ms frame deadline on 160Hz displays.
+            // With an unbounded queue a pool never grows past its core size, so core = 6.
             val imageExecutor = ThreadPoolExecutor(
-                3, 6, 45L, TimeUnit.SECONDS, LinkedBlockingQueue(),
+                6, 6, 45L, TimeUnit.SECONDS, LinkedBlockingQueue(),
                 ThreadFactory { task ->
                     Thread(
                         {

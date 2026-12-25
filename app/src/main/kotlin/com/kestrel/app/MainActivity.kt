@@ -43,6 +43,7 @@ import com.kestrel.app.ui.FirstLaunchDisclaimerDialog
 import com.kestrel.core.designsystem.KestrelImageLoading
 import com.kestrel.core.designsystem.KestrelPosterDisplayPrefs
 import com.kestrel.core.designsystem.KestrelTheme
+import com.kestrel.core.designsystem.KizakuHomeSkeleton
 import com.kestrel.core.designsystem.TvDisplayPerformanceController
 import com.kestrel.core.designsystem.kestrelColorTokensFor
 import com.kestrel.core.designsystem.kestrelTypographyFor
@@ -129,7 +130,10 @@ class MainActivity : com.hikari.app.MainActivity() {
         handleAuthDeepLink(intent)
         handleInstallDeepLink(intent)
 
+        val app = application as KestrelApplication
+
         setContent {
+            val startupReady by app.startupReady.collectAsState()
             val appearance by appPreferences.appAppearanceSettings.collectAsState(
                 initial = initialAppearance
             )
@@ -247,12 +251,17 @@ class MainActivity : com.hikari.app.MainActivity() {
                     KestrelLiveEffectsOverlay {
                         Box(modifier = Modifier.fillMaxSize()) {
                             val pendingTarget by deepLinkTargetState
-                            // Mount the app shell immediately without stalling 2 frames on a skeleton gate.
-                            KestrelAppShell(
-                                initialCustomize = initialCustomize,
-                                pendingNavTarget = pendingTarget,
-                                onConsumeNavTarget = { deepLinkTargetState.value = null }
-                            )
+                            // Draw the skeleton at once on a cold start. The shell is mounted when its
+                            // dependencies are ready, so building them never blocks the first frame.
+                            if (startupReady) {
+                                KestrelAppShell(
+                                    initialCustomize = initialCustomize,
+                                    pendingNavTarget = pendingTarget,
+                                    onConsumeNavTarget = { deepLinkTargetState.value = null }
+                                )
+                            } else {
+                                KizakuHomeSkeleton()
+                            }
                             if (!disclaimerAccepted) {
                                 FirstLaunchDisclaimerDialog(
                                     onAccept = {
