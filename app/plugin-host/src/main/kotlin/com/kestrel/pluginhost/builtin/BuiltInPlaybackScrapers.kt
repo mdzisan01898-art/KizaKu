@@ -1262,11 +1262,16 @@ class BuiltInPlaybackScrapers @Inject constructor(
                 else -> continue
             }
 
-            // Probe with generous timeout; skip clearly dead 403/404/ZIP links if we have working ones!
-            val probed = probePlayableHeaders(directUrl, phpUrl)
-            if (probed == null && sizeGb > 6.0) continue
-            val winningHeaders = probed ?: mapOf("Referer" to phpUrl)
+            // STRICT: Only emit streams confirmed live HTTP 200/206 with real media bytes
+            // (never emit un-probed 404/403 mirrors that spin forever in ExoPlayer!).
+            val probeResult = probePlayableWithMeta(directUrl, phpUrl) ?: continue
+            val winningHeaders = probeResult.headers
             val qualityFromUrl = inferQualityLabel("$fileLabel $rawHref")
+            val detectedFormat = when {
+                "matroska" in probeResult.contentType || "webm" in probeResult.contentType -> StreamFormat.OTHER
+                "mp4" in probeResult.contentType -> StreamFormat.MP4
+                else -> format
+            }
             val finalHeaders = buildMap {
                 putAll(winningHeaders)
                 put("User-Agent", MOBILE_CHROME_UA)
@@ -1279,13 +1284,13 @@ class BuiltInPlaybackScrapers @Inject constructor(
                     extractorName = serverName,
                     url = directUrl,
                     qualityLabel = qualityFromUrl,
-                    qualityScore = (if (qualityFromUrl == "1080p") 1400 else inferQualityScore(qualityFromUrl)) + bonus + (if (probed != null) 300 else -200),
-                    format = format,
+                    qualityScore = (if (qualityFromUrl == "1080p") 1400 else inferQualityScore(qualityFromUrl)) + bonus + 300,
+                    format = detectedFormat,
                     referer = winningHeaders["Referer"],
                     headers = finalHeaders,
                     releaseTitle = listOfNotNull(fileLabel.takeIf { it.isNotBlank() }, sizeLabel).joinToString(" • "),
                     languageTag = langTag,
-                    isConfirmed = probed != null
+                    isConfirmed = true
                 )
             )
         }
@@ -1356,7 +1361,12 @@ class BuiltInPlaybackScrapers @Inject constructor(
      * Fast Range probe verifying that [url] returns HTTP 200/206 with real media bytes (NOT 403/404,
      * NOT HTML, NOT JSON error, NOT PK ZIP archive!). Returns the working headers map (or null if dead).
      */
-    private fun probePlayableHeaders(url: String, referer: String?): Map<String, String>? {
+    private data class ProbeResult(val headers: Map<String, String>, val contentType: String)
+
+    private fun probePlayableHeaders(url: String, referer: String?): Map<String, String>? =
+        probePlayableWithMeta(url, referer)?.headers
+
+    private fun probePlayableWithMeta(url: String, referer: String?): ProbeResult? {
         val candidates = buildList {
             if (!referer.isNullOrBlank()) {
                 val origin = runCatching {
@@ -1367,6 +1377,7 @@ class BuiltInPlaybackScrapers @Inject constructor(
                     put("Referer", referer)
                     if (origin != null) put("Origin", origin)
                 })
+                add(mapOf("Referer" to referer))
             }
             add(emptyMap<String, String>())
         }
@@ -1382,24 +1393,24 @@ class BuiltInPlaybackScrapers @Inject constructor(
                 .connectTimeout(7, java.util.concurrent.TimeUnit.SECONDS)
                 .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
                 .build()
-            val ok = runCatching {
+            val meta = runCatching {
                 fastClient.newCall(req).execute().use { resp ->
-                    if (resp.code != 200 && resp.code != 206) return@use false
+                    if (resp.code != 200 && resp.code != 206) return@use null
                     val ct = resp.header("Content-Type").orEmpty().lowercase(Locale.US)
                     if ("text/html" in ct || "application/json" in ct || "application/zip" in ct || "x-zip" in ct) {
-                        return@use false
+                        return@use null
                     }
                     val head = ByteArray(16)
                     val read = resp.body?.byteStream()?.read(head) ?: 0
-                    if (read < 4) return@use false
+                    if (read < 4) return@use null
                     // Reject PK ZIP (50 4B), HTML ('<'), and JSON error ('{')
-                    if (head[0] == 0x50.toByte() && head[1] == 0x4B.toByte()) return@use false
-                    if (head[0] == '<'.code.toByte()) return@use false
-                    if (head[0] == '{'.code.toByte()) return@use false
-                    true
+                    if (head[0] == 0x50.toByte() && head[1] == 0x4B.toByte()) return@use null
+                    if (head[0] == '<'.code.toByte()) return@use null
+                    if (head[0] == '{'.code.toByte()) return@use null
+                    ProbeResult(hdrs, ct)
                 }
-            }.getOrDefault(false)
-            if (ok) return hdrs
+            }.getOrNull()
+            if (meta != null) return meta
         }
         return null
     }
