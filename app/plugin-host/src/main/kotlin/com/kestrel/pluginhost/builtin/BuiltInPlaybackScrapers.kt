@@ -174,25 +174,78 @@ class BuiltInPlaybackScrapers @Inject constructor(
         val doc = Jsoup.parse(searchHtml, FOURK_HDHUB_BASE)
 
         val candidates = doc.select("a.movie-card[href], a[href*=-movie-], a[href*=-series-]")
-            .map { a -> a.absUrl("href").ifBlank { "$FOURK_HDHUB_BASE${a.attr("href")}" } to a.text().ifBlank { a.attr("title") }.trim() }
+            .mapNotNull { a ->
+                val href = a.absUrl("href").ifBlank { "$FOURK_HDHUB_BASE${a.attr("href")}" }
+                // Extract clean REAL title from img[alt] or aria-label (NOT full badge text!)
+                val rawLabel = a.selectFirst("img[alt]")?.attr("alt")
+                    ?.takeIf { it.isNotBlank() }
+                    ?: a.attr("aria-label").removeSuffix(" details").trim()
+                        .takeIf { it.isNotBlank() }
+                    ?: a.selectFirst("h3, h2, .movie-card-title")?.text()?.trim()
+                        ?.takeIf { it.isNotBlank() }
+                    ?: href.trimEnd('/').substringAfterLast('/')
+                        .replace(Regex("-(movie|series)-\\d+$"), "")
+                        .replace('-', ' ')
+                // Strip studio/release suffixes like " - MGMP" or " (2022)"
+                val cleanLabel = rawLabel
+                    .replace(Regex("\\s+-\\s+[A-Z0-9]{2,8}$"), "")
+                    .replace(Regex("\\s+details$", RegexOption.IGNORE_CASE), "")
+                    .trim()
+                val yearInCard = Regex("\\b(19|20)\\d{2}\\b").find(a.text())?.value?.toIntOrNull()
+                val matchScore = scoreTitleMatch(cleanLabel, title, yearInCard ?: year, requireYear = year)
+                if (matchScore < 100) return@mapNotNull null
+                Triple(href, cleanLabel, matchScore)
+            }
             .distinctBy { it.first }
-            .sortedByDescending { (_, txt) -> scoreTitleMatch(txt, title, year) }
-            .take(3)
+            .sortedByDescending { it.third }
+            .take(2)
 
         val gmRegex = Regex("https?://greenmotors\\.[a-z]+/\\?id=[^\"'\\s<>]+")
-        for ((detailUrl, detailTitle) in candidates) {
+        for ((detailUrl, detailTitle, _) in candidates) {
             val detailHtml = httpGet(detailUrl, "$FOURK_HDHUB_BASE/") ?: continue
             val detailDoc = Jsoup.parse(detailHtml, FOURK_HDHUB_BASE)
-            val items = detailDoc.select("div.download-item")
+
+            // Double-check detail page <title> matches requested title & year (blocks wrong pages!)
+            val pageTitle = detailDoc.title()
+                .replace(Regex("\\s*-\\s*4K-?HDHub.*$", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("\\s+-\\s+[A-Z0-9]{2,8}$"), "")
+                .trim()
+            if (pageTitle.isNotBlank() && scoreTitleMatch(pageTitle, title, year, requireYear = year) < 90) {
+                continue
+            }
+
+            // CRITICAL: Prefer individual `div.episode-download-item` over season-pack `div.download-item`
+            // so we pick fast single-episode 1.3–3.5 GB streams instead of 115 GB season packs!
+            val epItems = detailDoc.select("div.episode-download-item")
+            val allItems = if (epItems.isNotEmpty() && season > 0 && episode > 0) epItems else detailDoc.select("div.download-item")
             val matched = if (season > 0 && episode > 0) {
-                val epRx = Regex("(s0*${season}e0*${episode}\\b|ep(?:isode)?\\s*0*${episode}\\b)", RegexOption.IGNORE_CASE)
-                items.filter { epRx.containsMatchIn(it.text()) }.ifEmpty { items }
-            } else items
+                val epRx = Regex("(s0*${season}[\\s._-]*e0*${episode}\\b|\\bep(?:isode)?[\\s._-]*0*${episode}\\b)", RegexOption.IGNORE_CASE)
+                val exactEp = allItems.filter { item ->
+                    val txt = item.text()
+                    epRx.containsMatchIn(txt) && !isSeasonPackLabel(txt)
+                }
+                exactEp.ifEmpty {
+                    allItems.filter { !isSeasonPackLabel(it.text()) }.ifEmpty { allItems }
+                }
+            } else {
+                allItems.filter { !isSeasonPackLabel(it.text()) }.ifEmpty { allItems }
+            }
 
             val gmTargets = if (matched.isNotEmpty()) {
-                matched.take(24).flatMap { item ->
-                    val label = item.selectFirst("div.download-header")?.text()?.trim()
-                        ?: item.text().take(120).trim().ifBlank { detailTitle }
+                // Sort smaller/1080p streamable items first so they resolve & emit fastest!
+                val prioritized = matched.sortedBy { item ->
+                    val txt = item.text()
+                    val sizeGb = parseSizeGb(txt) ?: 3.0
+                    when {
+                        sizeGb in 0.25..2.8 -> 0
+                        sizeGb in 2.8..5.5 -> 1
+                        sizeGb in 5.5..9.0 -> 2
+                        else -> 3
+                    } + (if (txt.contains("1080p", true)) 0 else if (txt.contains("720p", true)) 1 else 2)
+                }
+                prioritized.take(16).flatMap { item ->
+                    val label = item.selectFirst("div.download-header, .episode-title")?.text()?.trim()
+                        ?: item.text().take(140).trim().ifBlank { detailTitle }
                     gmRegex.findAll(item.outerHtml())
                         .map { it.value.replace("&amp;", "&") to label }
                         .distinct()
@@ -201,14 +254,15 @@ class BuiltInPlaybackScrapers @Inject constructor(
                 }
             } else {
                 val allGm = gmRegex.findAll(detailHtml)
-                    .map { it.value.replace("&amp;", "&") to "$title • Multi" }
+                    .map { it.value.replace("&amp;", "&") to "$detailTitle • Multi" }
                     .distinct()
                     .toList()
-                (allGm.takeLast(12) + allGm.take(12)).distinctBy { it.first }
+                (allGm.takeLast(8) + allGm.take(8)).distinctBy { it.first }
             }
 
             val seenHubCloud = HashSet<String>()
             for ((gmUrl, label) in gmTargets) {
+                if (season > 0 && episode > 0 && isSeasonPackLabel(label)) continue
                 val targetUrl = decodeGreenMotors(gmUrl) ?: continue
                 when {
                     targetUrl.contains("hubdrive.", true) -> {
@@ -533,7 +587,7 @@ class BuiltInPlaybackScrapers @Inject constructor(
             }
             .filter { (_, txt) ->
                 val cleaned = txt.replace(Regex("^download\\s+", RegexOption.IGNORE_CASE), "")
-                scoreTitleMatch(cleaned, cleanTitle, year) >= 15
+                scoreTitleMatch(cleaned, cleanTitle, year, requireYear = year) >= 90
             }
             .take(3)
 
@@ -578,7 +632,10 @@ class BuiltInPlaybackScrapers @Inject constructor(
 
         val posts = sdoc.select("a[href]")
             .map { it.absUrl("href") to it.text().trim() }
-            .filter { (u, _) -> u.startsWith(VEGAMOVIES_BASE) && u.endsWith(".html") && scoreTitleMatch(u, title, year) >= 15 }
+            .filter { (u, txt) ->
+                u.startsWith(VEGAMOVIES_BASE) && u.endsWith(".html") &&
+                    maxOf(scoreTitleMatch(u, title, year), scoreTitleMatch(txt, title, year, requireYear = year)) >= 90
+            }
             .distinctBy { it.first }
             .sortedByDescending { (_, txt) -> scoreTitleMatch(txt, title, year) }
             .take(2)
@@ -630,6 +687,7 @@ class BuiltInPlaybackScrapers @Inject constructor(
 
         val watchUrl = sdoc.select("a[href*=/watch/]")
             .map { it.absUrl("href") to it.text().trim() }
+            .filter { (_, txt) -> txt.isBlank() || scoreTitleMatch(txt, title, null) >= 95 }
             .distinctBy { it.first }
             .sortedByDescending { (_, txt) -> scoreTitleMatch(txt, title, null) }
             .firstOrNull()?.first ?: return
@@ -790,6 +848,7 @@ class BuiltInPlaybackScrapers @Inject constructor(
             .map { it.absUrl("href") to (it.attr("title").ifBlank { it.text() }).trim() }
             .filter { (u, _) -> u.startsWith("$GOGOANIME_BUZZ_BASE/anime/") }
             .distinctBy { it.first }
+            .filter { (u, txt) -> scoreTitleMatch(txt.ifBlank { u.substringAfterLast('/') }, title, null) >= 95 }
             .sortedByDescending { (u, txt) ->
                 val base = txt.ifBlank { u.substringAfterLast('/') }
                 scoreTitleMatch(base, title, null)
@@ -854,7 +913,10 @@ class BuiltInPlaybackScrapers @Inject constructor(
         val sdoc = Jsoup.parse(sh, ANIMEDRIVE_BASE)
         val posts = sdoc.select("article a[href], h2 a[href]")
             .map { it.absUrl("href") to it.text().trim() }
-            .filter { (u, _) -> u.startsWith(ANIMEDRIVE_BASE) && !u.contains("/category/") && !u.contains("/feed/") }
+            .filter { (u, txt) ->
+                u.startsWith(ANIMEDRIVE_BASE) && !u.contains("/category/") && !u.contains("/feed/") &&
+                    scoreTitleMatch(txt, title, null) >= 95
+            }
             .distinctBy { it.first }
             .sortedByDescending { (_, txt) -> scoreTitleMatch(txt, title, null) }
             .take(2)
@@ -997,7 +1059,7 @@ class BuiltInPlaybackScrapers @Inject constructor(
                             scoreTitleMatch(stripped, cleanQuery, null),
                             scoreTitleMatch(rawTitle, cleanQuery, null)
                         )
-                        if (score >= 45) {
+                        if (score >= 100) {
                             matches += Triple(score, section, obj)
                         }
                     }
@@ -1174,25 +1236,35 @@ class BuiltInPlaybackScrapers @Inject constructor(
                 if (lbl.contains("MB", true)) num / 1024.0 else num
             } ?: 0.0
 
+            // Skip huge packs/remuxes (> 14 GB) that buffer/stall endlessly on mobile players
+            if (sizeGb > 14.0) continue
+            if (isSeasonPackLabel(fileLabel) && sizeGb > 6.0) continue
+
             val sizeSuffix = if (!sizeLabel.isNullOrBlank()) " • $sizeLabel" else ""
+            val sizeBonus = when {
+                sizeGb in 0.15..3.5 -> 450   // Instant start, smooth mobile playback!
+                sizeGb in 3.5..6.0 -> 260
+                sizeGb in 6.0..10.0 -> 80
+                sizeGb > 10.0 -> -350
+                else -> 120
+            }
             val (directUrl, serverName, format, bonus) = when {
                 "r2.cloudflarestorage.com" in hrefLower || "fsl" in textLower ->
-                    Quad(rawHref, "$siteTag • FSL$sizeSuffix", inferContainerFormat(rawHref), 140)
-                "workers.dev" in hrefLower || "r2.dev" in hrefLower ->
-                    Quad(rawHref, "$siteTag • Cloud$sizeSuffix", inferContainerFormat(rawHref), if (sizeGb in 0.1..5.0) 135 else 110)
+                    Quad(rawHref, "$siteTag • FSL$sizeSuffix", inferContainerFormat("$fileLabel $rawHref"), 180 + sizeBonus)
                 "pixeldrain." in hrefLower -> {
                     val fid = Regex("/u/([A-Za-z0-9]+)").find(rawHref)?.groupValues?.get(1)
                     val host = if ("pixeldrain.dev" in hrefLower) "pixeldrain.dev" else "pixeldrain.com"
                     val pd = if (fid != null) "https://$host/api/file/$fid?download" else rawHref
-                    Quad(pd, "$siteTag • Pixel$sizeSuffix", inferContainerFormat(fileLabel), 115)
+                    Quad(pd, "$siteTag • Pixel$sizeSuffix", inferContainerFormat(fileLabel), 160 + sizeBonus)
                 }
+                "workers.dev" in hrefLower || "r2.dev" in hrefLower ->
+                    Quad(rawHref, "$siteTag • Cloud$sizeSuffix", inferContainerFormat("$fileLabel $rawHref"), 130 + sizeBonus)
                 else -> continue
             }
 
-            // Probe with generous 8s timeout; if the probe succeeds use winning headers (confirmed=true),
-            // otherwise keep valid signed direct URLs with phpUrl Referer (confirmed=false) so 4KHDHub
-            // NEVER disappears completely due to transient slow probes!
+            // Probe with generous timeout; skip clearly dead 403/404/ZIP links if we have working ones!
             val probed = probePlayableHeaders(directUrl, phpUrl)
+            if (probed == null && sizeGb > 6.0) continue
             val winningHeaders = probed ?: mapOf("Referer" to phpUrl)
             val qualityFromUrl = inferQualityLabel("$fileLabel $rawHref")
             val finalHeaders = buildMap {
@@ -1207,7 +1279,7 @@ class BuiltInPlaybackScrapers @Inject constructor(
                     extractorName = serverName,
                     url = directUrl,
                     qualityLabel = qualityFromUrl,
-                    qualityScore = inferQualityScore(qualityFromUrl) + bonus + (if (probed != null) 200 else 0) - (if (sizeGb > 15.0) 150 else 0),
+                    qualityScore = (if (qualityFromUrl == "1080p") 1400 else inferQualityScore(qualityFromUrl)) + bonus + (if (probed != null) 300 else -200),
                     format = format,
                     referer = winningHeaders["Referer"],
                     headers = finalHeaders,
@@ -1507,15 +1579,63 @@ class BuiltInPlaybackScrapers @Inject constructor(
         .trim()
         .replace(Regex("\\s+"), "-")
 
-    private fun scoreTitleMatch(candidate: String, target: String, year: Int?): Int {
-        val c = candidate.lowercase(Locale.US)
-        val t = target.lowercase(Locale.US)
+    private fun parseSizeGb(text: String): Double? {
+        val m = Regex("([\\d.]+)\\s*(GB|MB)", RegexOption.IGNORE_CASE).find(text) ?: return null
+        val num = m.groupValues[1].toDoubleOrNull() ?: return null
+        return if (m.groupValues[2].equals("MB", true)) num / 1024.0 else num
+    }
+
+    private fun isSeasonPackLabel(text: String): Boolean {
+        val low = text.lowercase(Locale.US)
+        val hasSingleEp = Regex("(s\\d+[\\s._-]*e\\d+|episode[\\s._-]*\\d+|\\bep[\\s._-]*\\d+)", RegexOption.IGNORE_CASE).containsMatchIn(low)
+        if (hasSingleEp) return false
+        return listOf("complete", "all episodes", "season pack", "full season", "batch", ".zip").any { it in low }
+    }
+
+    private fun normalizeTitle(raw: String): String = raw.lowercase(Locale.US)
+        .replace(Regex("\\([^)]*\\)"), " ")
+        .replace(Regex("\\[[^]]*\\]"), " ")
+        .replace(Regex("\\b(4k|2160p|1080p|720p|480p|360p|web-?dl|webrip|bluray|remux|hdr|dv|hevc|x264|x265|10bit|hindi|english|dual|multi|audio|dubbed|subbed|season\\s*\\d+|s\\d+|details|series|movie|film)\\b"), " ")
+        .replace(Regex("[^a-z0-9\\s]"), " ")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+
+    private fun scoreTitleMatch(candidate: String, target: String, year: Int?, requireYear: Int? = null): Int {
+        val cRaw = candidate.lowercase(Locale.US)
+        val c = normalizeTitle(candidate)
+        val t = normalizeTitle(target)
+        if (c.isBlank() || t.isBlank()) return 0
+
+        val cWords = c.split(" ").filter { it.isNotBlank() }
+        val tWords = t.split(" ").filter { it.isNotBlank() }
+        val isShortTarget = tWords.size == 1 && t.length <= 5
+
         var score = 0
-        if (c == t) score += 100
-        if (c.contains(t)) score += 60
-        t.split(" ").filter { it.length > 2 }.forEach { w -> if (c.contains(w)) score += 10 }
-        if (year != null && c.contains(year.toString())) score += 25
-        return score
+        when {
+            c == t -> score += 220
+            !isShortTarget && c.startsWith("$t ") -> score += 160
+            !isShortTarget && Regex("\\b${Regex.escape(t)}\\b").containsMatchIn(c) -> score += 105
+            isShortTarget && cWords.firstOrNull() == t && cWords.size <= 2 -> score += 130
+            isShortTarget -> return 0 // Prevent "FROM" matching "Tales from the Crypt" / "From Old Country Bumpkin"!
+            else -> {
+                val overlap = tWords.count { it.length > 2 && it in cWords }
+                if (overlap >= 2 && overlap.toDouble() / tWords.size.coerceAtLeast(1) >= 0.65) {
+                    score += overlap * 35
+                }
+            }
+        }
+
+        val checkYear = requireYear ?: year
+        if (checkYear != null) {
+            val candYear = Regex("\\b(19|20)\\d{2}\\b").find(cRaw)?.value?.toIntOrNull()
+            if (candYear != null) {
+                if (candYear == checkYear) score += 60
+                else if (kotlin.math.abs(candYear - checkYear) > 1) score -= 120
+            } else if (year != null && cRaw.contains(year.toString())) {
+                score += 40
+            }
+        }
+        return score.coerceAtLeast(0)
     }
 
     private fun inferQualityLabel(text: String): String = when {
