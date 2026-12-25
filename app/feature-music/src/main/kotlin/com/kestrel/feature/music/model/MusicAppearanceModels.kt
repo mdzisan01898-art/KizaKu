@@ -27,7 +27,11 @@ enum class MusicPlayerStyle(
     ARCH_MINIMAL("U-Arch Minimal", "Inverted arch art + curved scrubber", 0xFFF5F5F7, 0xFFFFFFFF, 0xFF111113, isLight = true),
     PURE_WAVEFORM("Pure Waveform", "Crisp white + vertical bar waveform", 0xFFFFFFFF, 0xFFF2F3F5, 0xFF14161A, isLight = true),
     ACID_LIME_LYRICS("Obsidian Lime", "Live synced lyrics + acid-lime accent", 0xFF0D0D10, 0xFF19191E, 0xFFD4EE57),
-    AMBER_PULSE("Amber Pulse", "Plum glow + glowing squircle border", 0xFF1B1626, 0xFF2B2238, 0xFFF59326);
+    AMBER_PULSE("Amber Pulse", "Plum glow + glowing squircle border", 0xFF1B1626, 0xFF2B2238, 0xFFF59326),
+    SILVER_VINYL_ROSE("Silver Vinyl Rose", "Metallic turntable deck + rose ambient glow", 0xFFFDF0F3, 0xFFC5C9CC, 0xFFEA4C6E, isLight = true),
+    PEEK_VINYL_WAVE("Peek Vinyl Wave", "Side-rail notch + peeking vinyl + wavy scrubber", 0xFFFFFFFF, 0xFF2F333B, 0xFF8C2538, isLight = true),
+    LAVENDER_TURNTABLE("Lavender Turntable", "Silver brushed deck + violet ambient glow", 0xFFF2ECFC, 0xFFC5C8CE, 0xFF8E63D9, isLight = true),
+    OBSIDIAN_VINYL("Obsidian Vinyl", "Matte carbon turntable + luminous play ring", 0xFF151517, 0xFF252528, 0xFFFFFFFF);
 
     companion object {
         fun fromName(raw: String?): MusicPlayerStyle =

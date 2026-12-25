@@ -66,6 +66,11 @@ class ZakuEngine(private val context: Context) {
     fun isInstalled(pluginId: String): Boolean =
         getInstalledPackageFile(pluginId).exists()
 
+    fun getInstalledVersionCode(pluginId: String): Int? =
+        loadedRecords[pluginId]?.installedVersionCode
+            ?: loadedRecords[pluginId]?.versionCode
+            ?: getSavedRecords().firstOrNull { it.id == pluginId }?.let { it.installedVersionCode ?: it.versionCode }
+
     suspend fun installAndLoad(
         record: ZakuPluginRecord,
         archiveBytes: ByteArray

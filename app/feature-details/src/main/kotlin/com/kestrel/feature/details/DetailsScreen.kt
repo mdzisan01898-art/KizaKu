@@ -1159,27 +1159,42 @@ fun DetailsScreen(
         }
 
         if (state.isDownloadSheetOpen && state.details != null) {
+            val d = state.details!!
             ModalBottomSheet(
                 onDismissRequest = viewModel::dismissDownloadPicker,
                 containerColor = colors.surfaceLow.copy(alpha = 0.96f)
             ) {
-                HighSpeedDownloadSheet(
-                    title = state.details!!.title,
-                    episode = state.downloadTargetEpisode,
+                KizakuDownloadFlowSheet(
+                    title = d.title,
+                    targetEpisode = state.downloadTargetEpisode,
+                    allEpisodes = d.episodes,
                     streams = state.downloadStreams,
-                    providers = state.downloadServerProgress,
                     isResolving = state.isResolvingDownloads,
-                    completedCount = state.downloadCompletedCount,
-                    totalCount = state.downloadTotalCount,
                     errorMessage = state.downloadError,
-                    onRefresh = viewModel::refreshDownloadSources,
-                    onStartDownload = { source, quality, language ->
-                        viewModel.startHighSpeedDownload(
-                            source = source,
-                            qualityLabel = quality,
-                            languageLabel = language,
-                            overrideEpisode = state.downloadTargetEpisode
-                        )
+                    onRefreshSources = viewModel::refreshDownloadSources,
+                    onDismiss = viewModel::dismissDownloadPicker,
+                    isMovie = d.episodes.isEmpty(),
+                    sourceNameHint = d.providerId.takeIf { it.isNotBlank() },
+                    onStartDownloads = { episodesToQueue, source, qualityLabel, subtitleLang, _, _ ->
+                        val chosen = source ?: return@KizakuDownloadFlowSheet
+                        val targets = episodesToQueue.ifEmpty { listOfNotNull(state.downloadTargetEpisode) }
+                        if (targets.isEmpty()) {
+                            viewModel.startHighSpeedDownload(
+                                source = chosen,
+                                qualityLabel = qualityLabel,
+                                languageLabel = subtitleLang,
+                                overrideEpisode = state.downloadTargetEpisode
+                            )
+                        } else {
+                            targets.forEach { ep ->
+                                viewModel.startHighSpeedDownload(
+                                    source = chosen,
+                                    qualityLabel = qualityLabel,
+                                    languageLabel = subtitleLang,
+                                    overrideEpisode = ep
+                                )
+                            }
+                        }
                     }
                 )
             }

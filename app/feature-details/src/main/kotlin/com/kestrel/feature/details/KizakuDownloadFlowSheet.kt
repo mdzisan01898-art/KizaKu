@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.details
 
+import android.content.Context
+import android.os.StatFs
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,28 +17,27 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.HighQuality
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
-import androidx.compose.material.icons.outlined.Subtitles
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -44,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.domain.model.Episode
 import com.kestrel.domain.model.StreamSource
+import java.util.Locale
 
 enum class KizakuDownloadScope(val title: String) {
     THIS_EPISODE("This episode only"),
@@ -60,9 +63,17 @@ enum class KizakuDownloadScope(val title: String) {
 }
 
 /**
- * Redesigned KizaKu 2-Step Offline & Permanent Download Flow with Quality & Server Selection.
- * Styled natively with KestrelTheme.colors (Black / White / Purple / Accent) rather than
- * copying reference purple/lavender colors.
+ * Single-screen Download sheet styled natively with KestrelTheme.colors:
+ * - Download header + title + metadata pills ([Best (up to)], [Movie/Episode], [Source: ...])
+ * - Live free storage readout via StatFs
+ * - Segmented [Offline copy | Permanent] toggle
+ * - Auto-delete timer pills (Never, 1 day, 3 days, 7 days, 14 days)
+ * - Quality chips (Best, Up to 1080p, Up to 720p, Up to 480p, Up to 360p)
+ * - Subtitles chips (None, English, Save all the source has)
+ * - Expandable server picker (all resolved live mirrors) + Refresh
+ * - Expandable "Where it goes and tips"
+ * - "Don't ask again" switch (persisted in SharedPreferences)
+ * - Full-width accent Download button + Download settings / Cancel actions
  */
 @Composable
 fun KizakuDownloadFlowSheet(
@@ -81,483 +92,583 @@ fun KizakuDownloadFlowSheet(
         subtitleLang: String,
         permanentStorage: Boolean,
         autoDeleteDays: String
-    ) -> Unit
+    ) -> Unit,
+    isMovie: Boolean = false,
+    sourceNameHint: String? = null,
+    onOpenDownloadSettings: (() -> Unit)? = null
 ) {
     val colors = KestrelTheme.colors
-    var step by remember { mutableIntStateOf(1) }
-    var scope by remember { mutableStateOf(KizakuDownloadScope.THIS_EPISODE) }
-
-    val totalEps = allEpisodes.size.coerceAtLeast(1)
-    var rangeStart by remember(totalEps) { mutableIntStateOf(1) }
-    var rangeEnd by remember(totalEps) { mutableIntStateOf(totalEps) }
-
-    var permanentStorage by remember { mutableStateOf(false) }
-    var autoDeleteTimer by remember { mutableStateOf("Never") }
-    var selectedQuality by remember { mutableStateOf("Best") }
-    var selectedSourceId by remember(streams) { mutableStateOf(streams.firstOrNull()?.id ?: "") }
-    var selectedSubLang by remember { mutableStateOf("English") }
-    var showTips by remember { mutableStateOf(false) }
-    var dontAskAgain by remember { mutableStateOf(false) }
-
-    val chosenSource = streams.firstOrNull { it.id == selectedSourceId } ?: streams.firstOrNull()
-    val effectiveEpisode = targetEpisode ?: allEpisodes.firstOrNull()
-
-    fun resolveEpisodeBatch(): List<Episode> {
-        if (allEpisodes.isEmpty()) return listOfNotNull(effectiveEpisode)
-        return when (scope) {
-            KizakuDownloadScope.THIS_EPISODE -> listOfNotNull(effectiveEpisode ?: allEpisodes.firstOrNull())
-            KizakuDownloadScope.ALL_EPISODES -> allEpisodes
-            KizakuDownloadScope.EPISODE_RANGE -> allEpisodes.filter {
-                val n = it.episodeNumber ?: 1
-                n in minOf(rangeStart, rangeEnd)..maxOf(rangeStart, rangeEnd)
-            }.ifEmpty { listOfNotNull(effectiveEpisode) }
-            KizakuDownloadScope.NEXT_FIVE -> {
-                val startIdx = allEpisodes.indexOfFirst { it.id == effectiveEpisode?.id }.coerceAtLeast(0)
-                allEpisodes.drop(startIdx).take(5)
-            }
-        }
+    val context = LocalContext.current
+    val prefs = remember(context) {
+        context.applicationContext.getSharedPreferences("kizaku_download_sheet_prefs", Context.MODE_PRIVATE)
     }
+
+    var permanentStorage by remember { mutableStateOf(prefs.getBoolean("permanent", false)) }
+    var autoDeleteTimer by remember { mutableStateOf(prefs.getString("auto_delete", "Never") ?: "Never") }
+    var selectedQuality by remember { mutableStateOf(prefs.getString("quality", "Best") ?: "Best") }
+    var selectedSubLang by remember { mutableStateOf(prefs.getString("subtitles", "None") ?: "None") }
+    var dontAskAgain by remember { mutableStateOf(prefs.getBoolean("dont_ask_again", false)) }
+    var showTips by remember { mutableStateOf(false) }
+    var showServers by remember { mutableStateOf(false) }
+    var selectedSourceId by remember(streams) { mutableStateOf(streams.firstOrNull()?.id ?: "") }
+
+    val freeSpaceLabel = remember(context) {
+        runCatching {
+            val st = StatFs(context.filesDir.absolutePath)
+            val gb = st.availableBytes.toDouble() / (1024.0 * 1024.0 * 1024.0)
+            String.format(Locale.US, "%.1f GB free", gb)
+        }.getOrNull() ?: "Checking storage…"
+    }
+
+    val chosenSource = streams.firstOrNull { it.id == selectedSourceId }
+        ?: pickBestStreamForQuality(streams, selectedQuality)
+        ?: streams.firstOrNull()
+
+    val effectiveEpisode = targetEpisode ?: allEpisodes.firstOrNull()
+    val mediaLabel = when {
+        isMovie -> "Movie"
+        effectiveEpisode?.season != null && effectiveEpisode.episodeNumber != null ->
+            "S${effectiveEpisode.season}E${effectiveEpisode.episodeNumber}"
+        effectiveEpisode?.episodeNumber != null -> "Episode ${effectiveEpisode.episodeNumber}"
+        else -> "Episode"
+    }
+    val displaySource = chosenSource?.providerName?.takeIf { it.isNotBlank() }
+        ?: sourceNameHint?.takeIf { it.isNotBlank() }
+        ?: if (isResolving) "Scanning…" else "Auto"
+    val qualityChipText = if (selectedQuality == "Best") "Best (up to)" else selectedQuality
+
+    val accentTint = colors.accent
+    val pillBg = colors.surfaceHigh.copy(alpha = 0.85f)
+    val selectedPillBg = accentTint.copy(alpha = 0.24f)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = 20.dp)
+            .padding(top = 6.dp, bottom = 22.dp),
+        verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
-        // Header Bar
+        // Header row: circular download icon + title + subtitle
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(accentTint.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Download,
+                    contentDescription = null,
+                    tint = accentTint,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = if (step == 1) "Download Manager" else "Quality, Server & Storage",
+                    text = if (isMovie) "Download this movie" else "Download this episode",
                     color = colors.textPrimary,
                     fontSize = 19.sp,
                     fontWeight = FontWeight.ExtraBold
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Folder,
-                        contentDescription = null,
-                        tint = colors.accent,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = title,
-                        color = colors.textSecondary,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(colors.surface)
-                    .clickable(onClick = onDismiss),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Close,
-                    contentDescription = "Close",
-                    tint = colors.textPrimary,
-                    modifier = Modifier.size(17.dp)
+                Text(
+                    text = title,
+                    color = colors.textSecondary,
+                    fontSize = 13.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
 
-        if (step == 1) {
-            // STEP 1: Scope Picker
-            val currentEpNum = effectiveEpisode?.episodeNumber ?: 1
-            val currentEpName = effectiveEpisode?.name ?: "Episode $currentEpNum"
-            listOf(
-                KizakuDownloadScope.THIS_EPISODE to "E$currentEpNum • $currentEpName",
-                KizakuDownloadScope.ALL_EPISODES to "$totalEps of $totalEps episodes ready",
-                KizakuDownloadScope.EPISODE_RANGE to "Pick from & to (E1–E$totalEps)",
-                KizakuDownloadScope.NEXT_FIVE to "Queue next 5 episodes automatically"
-            ).forEach { (option, subtitle) ->
-                val selected = scope == option
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(if (selected) colors.accentDim else colors.surface)
-                        .border(
-                            width = if (selected) 1.5.dp else 1.dp,
-                            color = if (selected) colors.accent else colors.borderSubtle,
-                            shape = RoundedCornerShape(18.dp)
-                        )
-                        .clickable {
-                            scope = option
-                            if (option != KizakuDownloadScope.EPISODE_RANGE) {
-                                step = 2
-                            }
-                        }
-                        .padding(horizontal = 14.dp, vertical = 13.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (selected) colors.accent else colors.surfaceHigh),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Download,
-                            contentDescription = null,
-                            tint = if (selected) colors.onAccent else colors.accent,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(option.title, color = colors.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
-                        Text(subtitle, color = colors.textSecondary, fontSize = 12.sp)
-                    }
-                }
-            }
+        // Metadata pills
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            DownloadMetaPill(text = qualityChipText, bg = pillBg, ink = colors.textPrimary)
+            DownloadMetaPill(text = mediaLabel, bg = pillBg, ink = colors.textPrimary)
+            DownloadMetaPill(text = "Source: $displaySource", bg = pillBg, ink = colors.textPrimary)
+        }
 
-            if (scope == KizakuDownloadScope.EPISODE_RANGE) {
+        // Free space readout
+        Text(
+            text = "Size: shown in Downloads when it starts • $freeSpaceLabel",
+            color = colors.textSecondary,
+            fontSize = 12.5.sp
+        )
+
+        // Segmented Offline copy / Permanent toggle
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(24.dp))
+                .background(colors.surface)
+                .border(1.dp, colors.borderSubtle, RoundedCornerShape(24.dp))
+                .padding(3.dp)
+        ) {
+            listOf(false to "Offline copy", true to "Permanent").forEach { (isPerm, label) ->
+                val active = permanentStorage == isPerm
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(colors.surface)
-                        .border(1.dp, colors.borderSubtle, RoundedCornerShape(16.dp))
-                        .padding(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        .weight(1f)
+                        .clip(RoundedCornerShape(21.dp))
+                        .background(if (active) selectedPillBg else Color.Transparent)
+                        .clickable {
+                            permanentStorage = isPerm
+                            prefs.edit().putBoolean("permanent", isPerm).apply()
+                        }
+                        .padding(vertical = 11.dp),
+                    horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("From E$rangeStart", color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(colors.surfaceHigh)
-                            .clickable { rangeStart = if (rangeStart <= 1) totalEps else rangeStart - 1 }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    Icon(
+                        imageVector = if (isPerm) Icons.Outlined.PushPin else Icons.Outlined.Schedule,
+                        contentDescription = null,
+                        tint = if (active) colors.textPrimary else colors.textSecondary,
+                        modifier = Modifier.size(16.dp)
                     )
-                    Text("to", color = colors.textSecondary, fontSize = 12.sp)
-                    Text("E$rangeEnd", color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(colors.surfaceHigh)
-                            .clickable { rangeEnd = if (rangeEnd >= totalEps) 1 else rangeEnd + 1 }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                        text = label,
+                        color = if (active) colors.textPrimary else colors.textSecondary,
+                        fontSize = 13.5.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold
                     )
-                    Spacer(modifier = Modifier.weight(1f))
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(colors.accent)
-                            .clickable { step = 2 }
-                            .padding(horizontal = 14.dp, vertical = 7.dp)
-                    ) {
-                        Text("Next →", color = colors.onAccent, fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
-                    }
                 }
             }
+        }
 
-            Text(
-                text = "Next you'll choose quality, stream server, and Offline (auto-delete) vs Permanent storage.",
-                color = colors.textMuted,
-                fontSize = 11.5.sp,
-                lineHeight = 16.sp
-            )
-        } else {
-            // STEP 2: Quality, Server Selection, Storage Mode & Subtitles
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(colors.surface)
-                    .border(1.dp, colors.borderSubtle, RoundedCornerShape(16.dp))
-                    .padding(12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+        // Auto-delete timer row
+        AnimatedVisibility(visible = !permanentStorage) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Batch: ${scope.title} (${resolveEpisodeBatch().size} ep)",
-                    color = colors.textPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold
+                    text = "Stays until you delete it. Pick a timer to clean it up by itself.",
+                    color = colors.textSecondary,
+                    fontSize = 12.5.sp
                 )
-                Text(
-                    text = "Change",
-                    color = colors.accent,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clickable { step = 1 }
-                )
-            }
-
-            // Storage Mode Cards
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                listOf(false to "Offline Copy", true to "Permanent").forEach { (isPerm, label) ->
-                    val selected = permanentStorage == isPerm
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(if (selected) colors.accentDim else colors.surface)
-                            .border(1.dp, if (selected) colors.accent else colors.borderSubtle, RoundedCornerShape(16.dp))
-                            .clickable { permanentStorage = isPerm }
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Text(label, color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                        Text(
-                            text = if (isPerm) "Keep forever" else "App cache + auto-clean",
-                            color = colors.textSecondary,
-                            fontSize = 11.sp
-                        )
-                    }
-                }
-            }
-
-            if (!permanentStorage) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    listOf("Never", "7 days", "30 days", "After watched").forEach { timer ->
+                    listOf("Never", "1 day", "3 days", "7 days", "14 days").forEach { timer ->
                         val active = autoDeleteTimer == timer
                         Box(
                             modifier = Modifier
-                                .clip(CircleShape)
-                                .background(if (active) colors.accent else colors.surface)
-                                .border(1.dp, if (active) colors.accent else colors.borderSubtle, CircleShape)
-                                .clickable { autoDeleteTimer = timer }
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (active) selectedPillBg else Color.Transparent)
+                                .border(
+                                    width = if (active) 1.dp else 0.dp,
+                                    color = if (active) accentTint.copy(alpha = 0.4f) else Color.Transparent,
+                                    shape = RoundedCornerShape(10.dp)
+                                )
+                                .clickable {
+                                    autoDeleteTimer = timer
+                                    prefs.edit().putString("auto_delete", timer).apply()
+                                }
+                                .padding(horizontal = 13.dp, vertical = 9.dp)
                         ) {
                             Text(
-                                text = "Auto-delete: $timer",
-                                color = if (active) colors.onAccent else colors.textSecondary,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold
+                                text = timer,
+                                color = if (active) colors.textPrimary else colors.textSecondary,
+                                fontSize = 13.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                             )
                         }
                     }
                 }
             }
+        }
 
-            // Quality Selector
+        // Quality for this download
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = "Quality for this download",
+                color = colors.textPrimary,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.Bold
+            )
+            val qualities = listOf("Best", "Up to 1080p", "Up to 720p", "Up to 480p", "Up to 360p")
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Outlined.HighQuality, contentDescription = null, tint = colors.accent, modifier = Modifier.size(16.dp))
-                Text("Download Quality", color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                qualities.take(3).forEach { q ->
+                    DownloadSelectChip(
+                        label = q,
+                        selected = selectedQuality == q,
+                        accent = accentTint,
+                        selectedBg = selectedPillBg,
+                        textPrimary = colors.textPrimary,
+                        textSecondary = colors.textSecondary,
+                        onClick = {
+                            selectedQuality = q
+                            selectedSourceId = pickBestStreamForQuality(streams, q)?.id ?: selectedSourceId
+                            prefs.edit().putString("quality", q).apply()
+                        }
+                    )
+                }
             }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                qualities.drop(3).forEach { q ->
+                    DownloadSelectChip(
+                        label = q,
+                        selected = selectedQuality == q,
+                        accent = accentTint,
+                        selectedBg = selectedPillBg,
+                        textPrimary = colors.textPrimary,
+                        textSecondary = colors.textSecondary,
+                        onClick = {
+                            selectedQuality = q
+                            selectedSourceId = pickBestStreamForQuality(streams, q)?.id ?: selectedSourceId
+                            prefs.edit().putString("quality", q).apply()
+                        }
+                    )
+                }
+            }
+        }
+
+        // Subtitles
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = "Subtitles",
+                color = colors.textPrimary,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.Bold
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                listOf("Best", "1080p", "720p", "480p", "360p").forEach { q ->
-                    val active = selectedQuality == q
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (active) colors.accent else colors.surface)
-                            .border(1.dp, if (active) colors.accent else colors.borderSubtle, RoundedCornerShape(12.dp))
-                            .clickable { selectedQuality = q }
-                            .padding(horizontal = 14.dp, vertical = 8.dp)
-                    ) {
-                        Text(
-                            text = q,
-                            color = if (active) colors.onAccent else colors.textPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                listOf("None", "English", "Save all the source has").forEach { sub ->
+                    DownloadSelectChip(
+                        label = sub,
+                        selected = selectedSubLang == sub,
+                        accent = accentTint,
+                        selectedBg = selectedPillBg,
+                        textPrimary = colors.textPrimary,
+                        textSecondary = colors.textSecondary,
+                        onClick = {
+                            selectedSubLang = sub
+                            prefs.edit().putString("subtitles", sub).apply()
+                        }
+                    )
                 }
             }
+        }
 
-            // Server Selector
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(Icons.Outlined.Dns, contentDescription = null, tint = colors.accent, modifier = Modifier.size(16.dp))
-                    Text("Server Selection (${streams.size})", color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                }
+        // Server picker expander (shows real resolved servers + refresh)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .clickable { showServers = !showServers }
+                .padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Outlined.Dns, contentDescription = null, tint = accentTint, modifier = Modifier.size(16.dp))
                 Text(
-                    text = if (isResolving) "Scanning..." else "Refresh",
-                    color = colors.accent,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clickable(enabled = !isResolving, onClick = onRefreshSources)
+                    text = if (isResolving && streams.isEmpty()) "Finding servers…" else "Server (${streams.size}): ${chosenSource?.extractorName ?: "Auto"}",
+                    color = colors.textPrimary,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-
-            if (isResolving && streams.isEmpty()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), color = colors.accent, strokeWidth = 2.dp)
-                    Spacer(modifier = Modifier.size(10.dp))
-                    Text("Resolving download mirrors...", color = colors.textSecondary, fontSize = 12.5.sp)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (isResolving) {
+                    CircularProgressIndicator(modifier = Modifier.size(14.dp), color = accentTint, strokeWidth = 2.dp)
+                } else {
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = "Refresh servers",
+                        tint = accentTint,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clickable(onClick = onRefreshSources)
+                    )
                 }
-            } else if (!errorMessage.isNullOrBlank() && streams.isEmpty()) {
-                Text(errorMessage, color = colors.statusError, fontSize = 12.sp)
-            } else {
-                streams.take(6).forEach { src ->
-                    val selected = chosenSource?.id == src.id
+                Icon(
+                    imageVector = if (showServers) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = colors.textSecondary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+        AnimatedVisibility(visible = showServers) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (!errorMessage.isNullOrBlank() && streams.isEmpty()) {
+                    Text(errorMessage, color = colors.statusError, fontSize = 12.sp)
+                }
+                streams.take(10).forEach { src ->
+                    val active = chosenSource?.id == src.id
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (selected) colors.accentDim else colors.surface)
-                            .border(1.dp, if (selected) colors.accent else colors.borderSubtle, RoundedCornerShape(14.dp))
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (active) selectedPillBg else colors.surface)
+                            .border(1.dp, if (active) accentTint.copy(alpha = 0.5f) else colors.borderSubtle, RoundedCornerShape(12.dp))
                             .clickable { selectedSourceId = src.id }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "${src.providerName} • ${src.extractorName}",
                                 color = colors.textPrimary,
-                                fontSize = 13.sp,
+                                fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = listOfNotNull(
-                                    src.qualityLabel,
-                                    src.format.name,
-                                    src.fileSizeLabel,
-                                    src.languageTag
-                                ).joinToString(" • "),
+                                text = listOfNotNull(src.qualityLabel, src.format.name, src.languageTag).joinToString(" • "),
                                 color = colors.textSecondary,
-                                fontSize = 11.5.sp,
+                                fontSize = 11.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        if (selected) {
-                            Icon(Icons.Outlined.Check, contentDescription = "Selected", tint = colors.accent, modifier = Modifier.size(18.dp))
+                        if (active) {
+                            Icon(Icons.Outlined.Check, contentDescription = null, tint = accentTint, modifier = Modifier.size(17.dp))
                         }
                     }
                 }
             }
+        }
 
-            // Subtitle Track Inclusion
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(Icons.Outlined.Subtitles, contentDescription = null, tint = colors.accent, modifier = Modifier.size(16.dp))
-                Text("Subtitles", color = colors.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                listOf("English", "Bengali", "Japanese", "None").forEach { sub ->
-                    val active = selectedSubLang == sub
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(if (active) colors.accent else colors.surface)
-                            .border(1.dp, if (active) colors.accent else colors.borderSubtle, CircleShape)
-                            .clickable { selectedSubLang = sub }
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                    ) {
-                        Text(sub, color = if (active) colors.onAccent else colors.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
+        // Expandable "Where it goes and tips"
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .clickable { showTips = !showTips }
+                .padding(vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Where it goes and tips",
+                color = colors.textPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Icon(
+                imageVector = if (showTips) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
+                contentDescription = null,
+                tint = colors.textSecondary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        AnimatedVisibility(visible = showTips) {
+            Text(
+                text = if (permanentStorage) {
+                    "Saved permanently in Library → Downloads. It will not be auto-removed until you delete it."
+                } else {
+                    "Saved in app offline storage for quick playback without internet. Auto-delete clears expired copies automatically."
+                },
+                color = colors.textSecondary,
+                fontSize = 12.sp,
+                lineHeight = 17.sp
+            )
+        }
 
-            // Expandable Tips
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable { showTips = !showTips }
-                    .padding(vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Download transfer tips", color = colors.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Icon(
-                    imageVector = if (showTips) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
-                    contentDescription = null,
-                    tint = colors.textSecondary,
-                    modifier = Modifier.size(18.dp)
+        // Don't ask again toggle
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                    dontAskAgain = !dontAskAgain
+                    prefs.edit().putBoolean("dont_ask_again", dontAskAgain).apply()
+                },
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Don't ask again",
+                color = colors.textSecondary,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Switch(
+                checked = dontAskAgain,
+                onCheckedChange = {
+                    dontAskAgain = it
+                    prefs.edit().putBoolean("dont_ask_again", it).apply()
+                },
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = colors.onAccent,
+                    checkedTrackColor = accentTint,
+                    uncheckedThumbColor = colors.textSecondary,
+                    uncheckedTrackColor = colors.surface
                 )
-            }
-            AnimatedVisibility(visible = showTips) {
-                Text(
-                    text = "One episode per provider downloads concurrently to prevent server rate-limiting and broken streams.",
-                    color = colors.textMuted,
-                    fontSize = 11.5.sp,
-                    lineHeight = 16.sp
-                )
-            }
+            )
+        }
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.clickable { dontAskAgain = !dontAskAgain }
-            ) {
-                Checkbox(
-                    checked = dontAskAgain,
-                    onCheckedChange = { dontAskAgain = it },
-                    colors = CheckboxDefaults.colors(checkedColor = colors.accent)
-                )
-                Text("Don't ask again for this title", color = colors.textSecondary, fontSize = 12.5.sp)
-            }
-
-            // Primary Queue CTA
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .clip(CircleShape)
-                    .background(colors.accent)
-                    .clickable {
+        // Primary full-width Download CTA button
+        val canStart = chosenSource != null
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(if (canStart) accentTint else accentTint.copy(alpha = 0.45f))
+                .clickable(enabled = canStart || !isResolving) {
+                    if (canStart) {
                         onStartDownloads(
-                            resolveEpisodeBatch(),
+                            listOfNotNull(effectiveEpisode),
                             chosenSource,
-                            selectedQuality,
+                            selectedQuality.removePrefix("Up to "),
                             selectedSubLang,
                             permanentStorage,
                             autoDeleteTimer
                         )
-                    },
-                contentAlignment = Alignment.Center
+                    } else {
+                        onRefreshSources()
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp)
             ) {
-                Text(
-                    text = "Start Download (${resolveEpisodeBatch().size} ep • $selectedQuality)",
-                    color = colors.onAccent,
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
+                if (isResolving && !canStart) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), color = colors.onAccent, strokeWidth = 2.2.dp)
+                    Text("Finding servers…", color = colors.onAccent, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                } else {
+                    Icon(Icons.Outlined.Download, contentDescription = null, tint = colors.onAccent, modifier = Modifier.size(20.dp))
+                    Text(
+                        text = if (canStart) "Download" else "Retry server search",
+                        color = colors.onAccent,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         }
+
+        // Footer row: Download settings | Cancel
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Download settings",
+                color = accentTint,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { showServers = !showServers; onOpenDownloadSettings?.invoke() }
+                    .padding(horizontal = 4.dp, vertical = 4.dp)
+            )
+            Text(
+                text = "Cancel",
+                color = colors.textSecondary,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onDismiss)
+                    .padding(horizontal = 4.dp, vertical = 4.dp)
+            )
+        }
     }
+}
+
+@Composable
+private fun DownloadMetaPill(text: String, bg: Color, ink: Color) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(bg)
+            .padding(horizontal = 10.dp, vertical = 5.dp)
+    ) {
+        Text(
+            text = text,
+            color = ink,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun DownloadSelectChip(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    selectedBg: Color,
+    textPrimary: Color,
+    textSecondary: Color,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) selectedBg else Color.Transparent)
+            .border(
+                width = if (selected) 1.dp else 0.dp,
+                color = if (selected) accent.copy(alpha = 0.45f) else Color.Transparent,
+                shape = RoundedCornerShape(10.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 9.dp)
+    ) {
+        Text(
+            text = label,
+            color = if (selected) textPrimary else textSecondary,
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1
+        )
+    }
+}
+
+private fun pickBestStreamForQuality(streams: List<StreamSource>, selectedQuality: String): StreamSource? {
+    if (streams.isEmpty()) return null
+    val target = when {
+        selectedQuality.contains("1080") -> 1080
+        selectedQuality.contains("720") -> 720
+        selectedQuality.contains("480") -> 480
+        selectedQuality.contains("360") -> 360
+        else -> Int.MAX_VALUE
+    }
+    if (target == Int.MAX_VALUE) {
+        return streams.maxByOrNull { parseQualityHeight(it.qualityLabel) }
+    }
+    return streams.filter { parseQualityHeight(it.qualityLabel) in 1..target }
+        .maxByOrNull { parseQualityHeight(it.qualityLabel) }
+        ?: streams.firstOrNull()
+}
+
+private fun parseQualityHeight(label: String?): Int {
+    if (label.isNullOrBlank()) return 0
+    return Regex("(\\d{3,4})p", RegexOption.IGNORE_CASE)
+        .find(label)?.groupValues?.get(1)?.toIntOrNull()
+        ?: if (label.contains("4k", true)) 2160 else 0
 }

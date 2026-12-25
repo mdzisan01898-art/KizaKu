@@ -105,7 +105,7 @@ class BuiltInPlaybackScrapers @Inject constructor(
     ): List<StreamSource> = coroutineScope {
         val collected = CopyOnWriteArrayList<StreamSource>()
         val emit: (StreamSource) -> Unit = { s ->
-            if (isDirectPlayableUrl(s.url) && collected.none { it.url == s.url }) {
+            if (isDirectPlayableUrl(s.url) && collected.none { it.url == s.url && it.extractorName == s.extractorName }) {
                 collected.add(s)
                 onStream(s)
             }
@@ -190,7 +190,7 @@ class BuiltInPlaybackScrapers @Inject constructor(
             } else items
 
             val gmTargets = if (matched.isNotEmpty()) {
-                matched.take(16).flatMap { item ->
+                matched.take(24).flatMap { item ->
                     val label = item.selectFirst("div.download-header")?.text()?.trim()
                         ?: item.text().take(120).trim().ifBlank { detailTitle }
                     gmRegex.findAll(item.outerHtml())
@@ -200,12 +200,11 @@ class BuiltInPlaybackScrapers @Inject constructor(
                         .toList()
                 }
             } else {
-                // Prioritize smaller/streamable 1080p & 720p mirrors alongside top 4K links
                 val allGm = gmRegex.findAll(detailHtml)
                     .map { it.value.replace("&amp;", "&") to "$title • Multi" }
                     .distinct()
                     .toList()
-                (allGm.takeLast(8) + allGm.take(8)).distinctBy { it.first }
+                (allGm.takeLast(12) + allGm.take(12)).distinctBy { it.first }
             }
 
             val seenHubCloud = HashSet<String>()
@@ -310,7 +309,9 @@ class BuiltInPlaybackScrapers @Inject constructor(
     /**
      * Cracked FirePlayer / Ravok direct HLS resolver:
      * POST https://ravok.buzz/player/index.php?data=<hash>&do=getVideo
-     * -> returns real playable `https://ravok.buzz/cdn/hls/<hash>/master.m3u8?md5=...&expires=...`!
+     * Note: Ravok's master.m3u8 contains a malformed double `#EXTM3U` header, so we ALSO parse
+     * every variant playlist inside it (`/hls/<token>`) and emit clean single-`#EXTM3U` streams
+     * for EVERY quality + audio track!
      */
     private fun resolveRavokDirect(
         hash: String,
@@ -340,19 +341,73 @@ class BuiltInPlaybackScrapers @Inject constructor(
             val m3u8 = obj["videoSource"]?.jsonPrimitive?.contentOrNull
                 ?: obj["securedLink"]?.jsonPrimitive?.contentOrNull
                 ?: return@runCatching
+            val ravokHeaders = mapOf(
+                "User-Agent" to MOBILE_CHROME_UA,
+                "Referer" to "https://ravok.buzz/",
+                "Origin" to "https://ravok.buzz"
+            )
+
+            // Parse Ravok master.m3u8 to emit clean single-#EXTM3U direct variant streams!
+            var emittedCleanVariant = false
+            val masterText = httpGetWithHeaders(m3u8, ravokHeaders).orEmpty()
+            if (masterText.contains("#EXT-X-STREAM-INF")) {
+                val lines = masterText.lines()
+                var lastInfo = ""
+                var varIdx = 0
+                for (rawLine in lines) {
+                    val line = rawLine.trim()
+                    if (line.startsWith("#EXT-X-STREAM-INF")) {
+                        lastInfo = line
+                    } else if (line.isNotBlank() && !line.startsWith("#")) {
+                        val absVar = when {
+                            line.startsWith("http", true) -> line
+                            line.startsWith("/") -> "https://ravok.buzz$line"
+                            else -> m3u8.substringBeforeLast('/') + "/$line"
+                        }
+                        val qLabel = when {
+                            "1080" in lastInfo -> "1080p"
+                            "720" in lastInfo -> "720p"
+                            "480" in lastInfo -> "480p"
+                            "360" in lastInfo -> "360p"
+                            else -> if (varIdx == 0) "1080p" else if (varIdx == 1) "720p" else "480p"
+                        }
+                        varIdx++
+                        emittedCleanVariant = true
+                        onStream(
+                            StreamSource(
+                                id = "builtin_ravok_v_${hash}_${varIdx}",
+                                providerId = BuiltInMetadataClient.PROVIDER_ID,
+                                providerName = BuiltInMetadataClient.PROVIDER_NAME,
+                                extractorName = "AnimeSalt • $qLabel Direct",
+                                url = absVar,
+                                qualityLabel = qLabel,
+                                qualityScore = inferQualityScore(qLabel) + 90,
+                                format = StreamFormat.HLS,
+                                referer = "https://ravok.buzz/",
+                                headers = ravokHeaders,
+                                languageTag = langTag,
+                                releaseTitle = "$title • $qLabel ($langTag)",
+                                isConfirmed = true
+                            )
+                        )
+                    }
+                }
+            }
+
+            // Also emit the master multi-audio playlist
             if (isDirectPlayableUrl(m3u8)) {
                 onStream(
                     StreamSource(
                         id = "builtin_ravok_${hash}_${m3u8.hashCode()}",
                         providerId = BuiltInMetadataClient.PROVIDER_ID,
                         providerName = BuiltInMetadataClient.PROVIDER_NAME,
-                        extractorName = extractorName,
+                        extractorName = if (emittedCleanVariant) "AnimeSalt • Multi-Audio Master" else extractorName,
                         url = m3u8,
                         qualityLabel = "1080p",
-                        qualityScore = 1120,
+                        qualityScore = if (emittedCleanVariant) 1060 else 1120,
                         format = StreamFormat.HLS,
                         referer = "https://ravok.buzz/",
-                        headers = mapOf("Referer" to "https://ravok.buzz/", "Origin" to "https://ravok.buzz"),
+                        headers = ravokHeaders,
                         languageTag = langTag,
                         releaseTitle = "$title • Direct HLS ($langTag)",
                         isConfirmed = true
@@ -593,7 +648,7 @@ class BuiltInPlaybackScrapers @Inject constructor(
         val srvListRaw = httpGetWithHeaders("$ANIKOTO_BASE/ajax/server/list?servers=${URLEncoder.encode(epDataIds, "UTF-8")}", ajaxHeaders) ?: return
         val srvHtml = json.parseToJsonElement(srvListRaw).jsonObject["result"]?.jsonPrimitive?.contentOrNull ?: return
 
-        for (li in Jsoup.parse(srvHtml).select("div.type[data-type] li[data-link-id]").take(6)) {
+        for (li in Jsoup.parse(srvHtml).select("div.type[data-type] li[data-link-id]").take(12)) {
             val linkId = li.attr("data-link-id").takeIf { it.isNotBlank() } ?: continue
             val type = li.parent()?.parent()?.attr("data-type").orEmpty().uppercase(Locale.US).ifBlank { "SUB" }
             val srvName = li.text().trim().ifBlank { "Server" }
@@ -603,11 +658,11 @@ class BuiltInPlaybackScrapers @Inject constructor(
             }.getOrNull() ?: continue
             if (!embedUrl.startsWith("http")) continue
 
-            // ONLY emit if MegaPlay / generic unpacker actually returns a REAL playable .m3u8/.mp4!
-            if (embedUrl.contains("megaplay.buzz", true)) {
-                resolveMegaPlayDirect(embedUrl, watchUrl, "AniKoto • $srvName ($type)", if (type == "DUB") "English Dub" else "Sub", title, onStream)
+            val langLabel = if (type == "DUB") "English Dub" else "Sub"
+            if (embedUrl.contains("megaplay.", true) || embedUrl.contains("vidtube.", true)) {
+                resolveMegaPlayDirect(embedUrl, watchUrl, "AniKoto • $srvName ($type)", langLabel, title, onStream)
             } else {
-                resolveGenericEmbedToDirect(embedUrl, watchUrl, "AniKoto • $srvName ($type)", if (type == "DUB") "English Dub" else "Sub", title, onStream)
+                resolveGenericEmbedToDirect(embedUrl, watchUrl, "AniKoto • $srvName ($type)", langLabel, title, onStream)
             }
         }
     }
@@ -1041,7 +1096,7 @@ class BuiltInPlaybackScrapers @Inject constructor(
             }
             val mp4Obj = ua["mp4"]?.jsonObject
             if (mp4Obj != null) {
-                for (q in listOf("1080", "720", "480")) {
+                for (q in listOf("1080", "720", "480", "360", "240")) {
                     val u = mp4Obj[q]?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull ?: continue
                     if (!isDirectPlayableUrl(u)) continue
                     onStream(
@@ -1049,19 +1104,18 @@ class BuiltInPlaybackScrapers @Inject constructor(
                             id = "builtin_blakite_mp4_${rid}_$q",
                             providerId = BuiltInMetadataClient.PROVIDER_ID,
                             providerName = BuiltInMetadataClient.PROVIDER_NAME,
-                            extractorName = "$extractorName ($q)",
+                            extractorName = "$extractorName • MP4 ${q}p",
                             url = u,
                             qualityLabel = "${q}p",
                             qualityScore = inferQualityScore("${q}p") + 35,
                             format = StreamFormat.MP4,
                             referer = "https://rumble.com/",
-                            headers = mapOf("Referer" to "https://rumble.com/"),
+                            headers = mapOf("Referer" to "https://rumble.com/", "User-Agent" to MOBILE_CHROME_UA),
                             languageTag = langTag,
                             releaseTitle = releaseTitle,
                             isConfirmed = true
                         )
                     )
-                    break
                 }
             }
         }
@@ -1119,15 +1173,13 @@ class BuiltInPlaybackScrapers @Inject constructor(
                 val num = Regex("([\\d.]+)").find(lbl)?.groupValues?.get(1)?.toDoubleOrNull() ?: 0.0
                 if (lbl.contains("MB", true)) num / 1024.0 else num
             } ?: 0.0
-            // Skip absurdly huge 25GB+ REMUX files on mobile so players never spin indefinitely
-            if (sizeGb > 20.0) continue
 
             val sizeSuffix = if (!sizeLabel.isNullOrBlank()) " • $sizeLabel" else ""
             val (directUrl, serverName, format, bonus) = when {
                 "r2.cloudflarestorage.com" in hrefLower || "fsl" in textLower ->
                     Quad(rawHref, "$siteTag • FSL$sizeSuffix", inferContainerFormat(rawHref), 140)
                 "workers.dev" in hrefLower || "r2.dev" in hrefLower ->
-                    Quad(rawHref, "$siteTag • Cloud$sizeSuffix", inferContainerFormat(rawHref), if (sizeGb in 0.1..5.0) 135 else 100)
+                    Quad(rawHref, "$siteTag • Cloud$sizeSuffix", inferContainerFormat(rawHref), if (sizeGb in 0.1..5.0) 135 else 110)
                 "pixeldrain." in hrefLower -> {
                     val fid = Regex("/u/([A-Za-z0-9]+)").find(rawHref)?.groupValues?.get(1)
                     val host = if ("pixeldrain.dev" in hrefLower) "pixeldrain.dev" else "pixeldrain.com"
@@ -1137,9 +1189,11 @@ class BuiltInPlaybackScrapers @Inject constructor(
                 else -> continue
             }
 
-            // Probe Range 0..65535 WITH phpUrl Referer + exact UA first, then without Referer.
-            // Pass the winning User-Agent & Referer directly to ExoPlayer so playback matches the probe!
-            val winningHeaders = probePlayableHeaders(directUrl, phpUrl) ?: continue
+            // Probe with generous 8s timeout; if the probe succeeds use winning headers (confirmed=true),
+            // otherwise keep valid signed direct URLs with phpUrl Referer (confirmed=false) so 4KHDHub
+            // NEVER disappears completely due to transient slow probes!
+            val probed = probePlayableHeaders(directUrl, phpUrl)
+            val winningHeaders = probed ?: mapOf("Referer" to phpUrl)
             val qualityFromUrl = inferQualityLabel("$fileLabel $rawHref")
             val finalHeaders = buildMap {
                 putAll(winningHeaders)
@@ -1153,13 +1207,13 @@ class BuiltInPlaybackScrapers @Inject constructor(
                     extractorName = serverName,
                     url = directUrl,
                     qualityLabel = qualityFromUrl,
-                    qualityScore = inferQualityScore(qualityFromUrl) + bonus - (if (sizeGb > 8.0) 250 else 0),
+                    qualityScore = inferQualityScore(qualityFromUrl) + bonus + (if (probed != null) 200 else 0) - (if (sizeGb > 15.0) 150 else 0),
                     format = format,
                     referer = winningHeaders["Referer"],
                     headers = finalHeaders,
                     releaseTitle = listOfNotNull(fileLabel.takeIf { it.isNotBlank() }, sizeLabel).joinToString(" • "),
                     languageTag = langTag,
-                    isConfirmed = true
+                    isConfirmed = probed != null
                 )
             )
         }
@@ -1249,12 +1303,12 @@ class BuiltInPlaybackScrapers @Inject constructor(
             val req = Request.Builder()
                 .url(url)
                 .header("User-Agent", MOBILE_CHROME_UA)
-                .header("Range", "bytes=0-65535")
+                .header("Range", "bytes=0-15")
                 .apply { hdrs.forEach { (k, v) -> header(k, v) } }
                 .build()
             val fastClient = okHttpClient.newBuilder()
-                .connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
-                .readTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
+                .connectTimeout(7, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
                 .build()
             val ok = runCatching {
                 fastClient.newCall(req).execute().use { resp ->

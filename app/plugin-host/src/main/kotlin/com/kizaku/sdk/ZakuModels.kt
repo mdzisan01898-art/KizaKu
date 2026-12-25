@@ -35,9 +35,15 @@ data class ZakuMediaCard(
     val type: ZakuMediaType,
     val year: Int? = null,
     val qualityBadge: String? = null,
-    val latestEpisode: String? = null,
-    val posterHeaders: Map<String, String> = emptyMap()
-)
+    val latestEpisode: String? = null
+) {
+    /** Optional HTTP headers for cover loading, kept outside primary ctor for binary ABI safety. */
+    var posterHeaders: Map<String, String> = emptyMap()
+
+    fun withPosterHeaders(headers: Map<String, String>): ZakuMediaCard = apply {
+        posterHeaders = headers
+    }
+}
 
 data class ZakuHomeShelf(
     val title: String,

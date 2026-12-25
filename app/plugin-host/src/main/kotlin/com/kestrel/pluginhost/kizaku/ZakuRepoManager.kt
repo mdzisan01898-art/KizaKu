@@ -45,7 +45,8 @@ class ZakuRepoManager(
                     record.copy(
                         packageUrl = resolveUrl(record.packageUrl, baseDirUrl),
                         iconMedia = record.iconMedia?.let { resolveMedia(it, baseDirUrl) },
-                        isInstalled = engine.isInstalled(record.id)
+                        isInstalled = engine.isInstalled(record.id),
+                        installedVersionCode = if (engine.isInstalled(record.id)) engine.getInstalledVersionCode(record.id) else null
                     )
                 }
 
@@ -79,7 +80,14 @@ class ZakuRepoManager(
     }
 
     private fun downloadText(url: String): String {
-        val req = Request.Builder().url(url).get().build()
+        val sep = if ('?' in url) "&" else "?"
+        val freshUrl = "$url${sep}_=${System.currentTimeMillis()}"
+        val req = Request.Builder()
+            .url(freshUrl)
+            .header("Cache-Control", "no-cache, no-store")
+            .header("Pragma", "no-cache")
+            .get()
+            .build()
         http.newCall(req).execute().use { res ->
             if (!res.isSuccessful) error("HTTP ${res.code} while fetching $url")
             return res.body?.string().orEmpty()

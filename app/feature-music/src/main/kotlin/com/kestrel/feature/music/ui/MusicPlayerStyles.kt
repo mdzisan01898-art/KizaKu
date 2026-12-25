@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.music.ui
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -17,6 +24,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -56,6 +64,7 @@ import androidx.compose.material.icons.rounded.Cast
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
@@ -90,6 +99,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -211,6 +222,37 @@ fun StyledMusicPlayerHost(
                 onOpenLyrics = onOpenLyrics,
                 onOpenQueue = { drawer = StyledOverlayDrawer.QUEUE },
                 onOpenSleepTimer = onOpenSleepTimer
+            )
+            MusicPlayerStyle.SILVER_VINYL_ROSE -> TurntableVinylPlayerView(
+                track = track, playerState = playerState, progress = progress,
+                controller = controller, onDismiss = onDismiss, onOpenOptions = onOpenOptions,
+                onSeek = seekToFraction, onOpenLyrics = onOpenLyrics,
+                onOpenQueue = { drawer = StyledOverlayDrawer.QUEUE },
+                onOpenEqualizer = onOpenStudioEqualizer,
+                palette = TurntablePalette.SilverRose
+            )
+            MusicPlayerStyle.PEEK_VINYL_WAVE -> PeekVinylWavePlayerView(
+                track = track, playerState = playerState, progress = progress,
+                controller = controller, onDismiss = onDismiss, onOpenOptions = onOpenOptions,
+                onSeek = seekToFraction, onOpenLyrics = onOpenLyrics,
+                onOpenQueue = { drawer = StyledOverlayDrawer.QUEUE },
+                onOpenEqualizer = onOpenStudioEqualizer
+            )
+            MusicPlayerStyle.LAVENDER_TURNTABLE -> TurntableVinylPlayerView(
+                track = track, playerState = playerState, progress = progress,
+                controller = controller, onDismiss = onDismiss, onOpenOptions = onOpenOptions,
+                onSeek = seekToFraction, onOpenLyrics = onOpenLyrics,
+                onOpenQueue = { drawer = StyledOverlayDrawer.QUEUE },
+                onOpenEqualizer = onOpenStudioEqualizer,
+                palette = TurntablePalette.SilverLavender
+            )
+            MusicPlayerStyle.OBSIDIAN_VINYL -> TurntableVinylPlayerView(
+                track = track, playerState = playerState, progress = progress,
+                controller = controller, onDismiss = onDismiss, onOpenOptions = onOpenOptions,
+                onSeek = seekToFraction, onOpenLyrics = onOpenLyrics,
+                onOpenQueue = { drawer = StyledOverlayDrawer.QUEUE },
+                onOpenEqualizer = onOpenStudioEqualizer,
+                palette = TurntablePalette.ObsidianDark
             )
             MusicPlayerStyle.AURA_DEFAULT -> Unit
         }
@@ -2061,4 +2103,767 @@ private fun fmtStyleTime(ms: Long): String {
     val mins = totalSec / 60L
     val secs = totalSec % 60L
     return String.format(Locale.US, "%d:%02d", mins, secs)
+}
+
+// ==================== New Turntable & Vinyl Styles ====================
+
+private data class TurntablePalette(
+    val bgTop: Color,
+    val bgMid: Color,
+    val bgBottom: Color,
+    val deckTop: Color,
+    val deckBottom: Color,
+    val deckBorder: Color,
+    val deckShadow: Color,
+    val inkPrimary: Color,
+    val inkSecondary: Color,
+    val accent: Color,
+    val glowColor: Color,
+    val tonearmMetal: Color,
+    val tonearmHighlight: Color,
+    val isDark: Boolean,
+    val showActionStrip: Boolean
+) {
+    companion object {
+        val SilverRose = TurntablePalette(
+            bgTop = Color(0xFFFFFFFF),
+            bgMid = Color(0xFFFDF5F7),
+            bgBottom = Color(0xFFF9C8D5),
+            deckTop = Color(0xFFD6DADD),
+            deckBottom = Color(0xFFAFB4B8),
+            deckBorder = Color(0x99FFFFFF),
+            deckShadow = Color(0x40EA809C),
+            inkPrimary = Color(0xFF1A1C20),
+            inkSecondary = Color(0xFF6B656A),
+            accent = Color(0xFFEA4C6E),
+            glowColor = Color(0xFFFF88A8),
+            tonearmMetal = Color(0xFF565A5F),
+            tonearmHighlight = Color(0xFFE7EAED),
+            isDark = false,
+            showActionStrip = true
+        )
+        val SilverLavender = TurntablePalette(
+            bgTop = Color(0xFFFFFFFF),
+            bgMid = Color(0xFFF5F1FC),
+            bgBottom = Color(0xFFCBB6F0),
+            deckTop = Color(0xFFD4D7DC),
+            deckBottom = Color(0xFFAAB0B7),
+            deckBorder = Color(0x99FFFFFF),
+            deckShadow = Color(0x408E63D9),
+            inkPrimary = Color(0xFF1B1922),
+            inkSecondary = Color(0xFF666078),
+            accent = Color(0xFF7D53C9),
+            glowColor = Color(0xFFA584E8),
+            tonearmMetal = Color(0xFF52565E),
+            tonearmHighlight = Color(0xFFE8EBF0),
+            isDark = false,
+            showActionStrip = true
+        )
+        val ObsidianDark = TurntablePalette(
+            bgTop = Color(0xFF19191B),
+            bgMid = Color(0xFF141416),
+            bgBottom = Color(0xFF0E0E10),
+            deckTop = Color(0xFF2B2B2E),
+            deckBottom = Color(0xFF1C1C1E),
+            deckBorder = Color(0x28FFFFFF),
+            deckShadow = Color(0x99000000),
+            inkPrimary = Color(0xFFF5F5F7),
+            inkSecondary = Color(0xFF9C9CA3),
+            accent = Color(0xFFFFFFFF),
+            glowColor = Color(0x48FFFFFF),
+            tonearmMetal = Color(0xFF3E3F42),
+            tonearmHighlight = Color(0xFF8C8D92),
+            isDark = true,
+            showActionStrip = false
+        )
+    }
+}
+
+@Composable
+private fun rememberSpinningAngle(isPlaying: Boolean, periodMs: Int = 11000): Float {
+    val transition = rememberInfiniteTransition(label = "vinylSpin")
+    val angle by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = periodMs, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "vinylAngle"
+    )
+    return if (isPlaying) angle else 0f
+}
+
+@Composable
+private fun TurntableVinylPlayerView(
+    track: MusicTrack,
+    playerState: MusicPlayerUiState,
+    progress: Float,
+    controller: MusicPlaybackController,
+    onDismiss: () -> Unit,
+    onOpenOptions: () -> Unit,
+    onSeek: (Float) -> Unit,
+    onOpenLyrics: () -> Unit,
+    onOpenQueue: () -> Unit,
+    onOpenEqualizer: (() -> Unit)?,
+    palette: TurntablePalette
+) {
+    val spinAngle = rememberSpinningAngle(playerState.isPlaying)
+    val armAngle by animateFloatAsState(
+        targetValue = if (playerState.isPlaying) 24f else 4f,
+        animationSpec = tween(durationMillis = 520),
+        label = "tonearmAngle"
+    )
+    var dragFraction by remember { mutableStateOf<Float?>(null) }
+    val activeProgress = dragFraction ?: progress
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.0f to palette.bgTop,
+                        0.52f to palette.bgMid,
+                        1.0f to palette.bgBottom
+                    )
+                )
+            )
+    ) {
+        // Ambient radial bottom glow matching reference images
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(palette.glowColor.copy(alpha = if (palette.isDark) 0.16f else 0.42f), Color.Transparent),
+                    center = Offset(size.width * 0.5f, size.height * 0.88f),
+                    radius = size.width * 0.92f
+                ),
+                radius = size.width * 0.92f,
+                center = Offset(size.width * 0.5f, size.height * 0.88f)
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .padding(horizontal = 22.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Top bar
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        Icons.Outlined.KeyboardArrowDown,
+                        contentDescription = "Close",
+                        tint = palette.inkPrimary,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+                if (palette.showActionStrip) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Track", color = palette.inkPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            "Lyrics",
+                            color = palette.inkSecondary.copy(alpha = 0.72f),
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.clickable(onClick = onOpenLyrics)
+                        )
+                    }
+                } else {
+                    Spacer(Modifier.width(4.dp))
+                }
+                IconButton(onClick = onOpenOptions) {
+                    Icon(
+                        Icons.Outlined.MoreHoriz,
+                        contentDescription = "More",
+                        tint = palette.inkPrimary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+
+            Spacer(Modifier.weight(0.55f))
+
+            // Square brushed turntable deck
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.96f)
+                    .aspectRatio(1f)
+                    .shadow(
+                        elevation = 24.dp,
+                        shape = RoundedCornerShape(22.dp),
+                        ambientColor = palette.deckShadow,
+                        spotColor = palette.deckShadow
+                    )
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(palette.deckTop, palette.deckBottom),
+                            start = Offset(0f, 0f),
+                            end = Offset(900f, 900f)
+                        )
+                    )
+                    .border(1.2.dp, palette.deckBorder, RoundedCornerShape(22.dp))
+                    .clickable { controller.togglePlayPause() },
+                contentAlignment = Alignment.Center
+            ) {
+                // Hardware markings (toggle switch bottom-left, pitch fader bottom-right, grooves & platter)
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+                    // Subtle metallic corner emblem
+                    drawCircle(
+                        color = if (palette.isDark) Color(0x28FFFFFF) else Color(0x36000000),
+                        radius = w * 0.032f,
+                        center = Offset(w * 0.09f, h * 0.095f),
+                        style = Stroke(width = w * 0.008f)
+                    )
+                    // Platter well recess
+                    val platterCenter = Offset(w * 0.455f, h * 0.50f)
+                    val platterR = w * 0.405f
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color(0xFF0A0A0B), Color(0xFF202024), Color(0xFF0D0D0F)),
+                            center = platterCenter,
+                            radius = platterR * 1.04f
+                        ),
+                        radius = platterR * 1.03f,
+                        center = platterCenter
+                    )
+                    // Bottom-left power toggle switch
+                    val swX = w * 0.095f
+                    val swY = h * 0.78f
+                    drawCircle(
+                        color = if (palette.isDark) Color(0xFF141416) else Color(0xFF5A5E63),
+                        radius = w * 0.022f,
+                        center = Offset(swX, swY - h * 0.09f)
+                    )
+                    drawRoundRect(
+                        color = if (palette.isDark) Color(0xFF0C0C0E) else Color(0xFF2A2C30),
+                        topLeft = Offset(swX - w * 0.017f, swY - h * 0.05f),
+                        size = Size(w * 0.034f, h * 0.125f),
+                        cornerRadius = CornerRadius(w * 0.018f, w * 0.018f)
+                    )
+                    drawCircle(
+                        color = if (playerState.isPlaying) palette.accent else palette.inkSecondary,
+                        radius = w * 0.008f,
+                        center = Offset(swX, swY + (if (playerState.isPlaying) h * 0.045f else -h * 0.025f))
+                    )
+                    // Bottom-right tempo pitch slider
+                    val pX = w * 0.875f
+                    val pY = h * 0.72f
+                    drawRoundRect(
+                        color = if (palette.isDark) Color(0xFF0E0E10) else Color(0xFF3B3F44),
+                        topLeft = Offset(pX - w * 0.024f, pY),
+                        size = Size(w * 0.048f, h * 0.155f),
+                        cornerRadius = CornerRadius(w * 0.012f, w * 0.012f)
+                    )
+                    drawRoundRect(
+                        color = if (palette.isDark) Color(0xFF343438) else Color(0xFF1B1D20),
+                        topLeft = Offset(pX - w * 0.030f, pY + h * 0.06f),
+                        size = Size(w * 0.060f, h * 0.045f),
+                        cornerRadius = CornerRadius(w * 0.008f, w * 0.008f)
+                    )
+                }
+
+                // Spinning vinyl disc + album art center label
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize(0.76f)
+                        .offset(x = (-14).dp)
+                        .graphicsLayer { rotationZ = spinAngle },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val c = Offset(size.width / 2f, size.height / 2f)
+                        val r = size.minDimension / 2f
+                        drawCircle(color = Color(0xFF0B0B0D), radius = r, center = c)
+                        // Subtle light sheen cone across vinyl grooves
+                        drawCircle(
+                            brush = Brush.sweepGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    Color.White.copy(alpha = 0.09f),
+                                    Color.Transparent,
+                                    Color.White.copy(alpha = 0.06f),
+                                    Color.Transparent
+                                ),
+                                center = c
+                            ),
+                            radius = r * 0.96f,
+                            center = c
+                        )
+                        // Concentric groove rings
+                        val rings = 14
+                        for (i in 1..rings) {
+                            val rr = r * (0.50f + 0.45f * (i.toFloat() / rings))
+                            drawCircle(
+                                color = Color.White.copy(alpha = if (i % 3 == 0) 0.09f else 0.035f),
+                                radius = rr,
+                                center = c,
+                                style = Stroke(width = 1.2f)
+                            )
+                        }
+                    }
+
+                    // Crisp album art center label
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize(0.50f)
+                            .clip(CircleShape)
+                            .border(2.dp, Color(0xFF1A1A1D), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        AsyncImage(
+                            model = rememberKestrelImageRequest(upgradeMusicArtworkUrl(track.thumbnailUrl, 900), width = 600, height = 600),
+                            contentDescription = track.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        // Center spindle hole
+                        Box(
+                            modifier = Modifier
+                                .size(12.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF202022))
+                                .border(2.dp, Color(0xFF9EA2A8), CircleShape)
+                        )
+                    }
+                }
+
+                // Pivoting metallic S-curve tonearm
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val h = size.height
+                    val pivot = Offset(w * 0.855f, h * 0.165f)
+                    // Base mount
+                    drawCircle(color = Color(0xFF161618), radius = w * 0.068f, center = pivot)
+                    drawCircle(color = palette.tonearmHighlight, radius = w * 0.044f, center = pivot, style = Stroke(width = w * 0.008f))
+                    rotate(degrees = armAngle, pivot = pivot) {
+                        // Counterweight
+                        drawRoundRect(
+                            color = palette.tonearmHighlight,
+                            topLeft = Offset(pivot.x - w * 0.030f, pivot.y - h * 0.105f),
+                            size = Size(w * 0.060f, h * 0.055f),
+                            cornerRadius = CornerRadius(w * 0.01f, w * 0.01f)
+                        )
+                        // S-curve arm shaft
+                        val armPath = Path().apply {
+                            moveTo(pivot.x, pivot.y)
+                            cubicTo(
+                                pivot.x - w * 0.01f, pivot.y + h * 0.25f,
+                                pivot.x - w * 0.02f, pivot.y + h * 0.43f,
+                                pivot.x - w * 0.14f, pivot.y + h * 0.56f
+                            )
+                        }
+                        drawPath(armPath, color = Color(0xFF0A0A0B), style = Stroke(width = w * 0.020f, cap = StrokeCap.Round))
+                        drawPath(armPath, color = palette.tonearmMetal, style = Stroke(width = w * 0.014f, cap = StrokeCap.Round))
+                        drawPath(armPath, color = palette.tonearmHighlight.copy(alpha = 0.7f), style = Stroke(width = w * 0.0045f, cap = StrokeCap.Round))
+                        // Cartridge headshell
+                        val headX = pivot.x - w * 0.155f
+                        val headY = pivot.y + h * 0.575f
+                        drawRoundRect(
+                            color = Color(0xFF161719),
+                            topLeft = Offset(headX - w * 0.028f, headY - h * 0.018f),
+                            size = Size(w * 0.056f, h * 0.044f),
+                            cornerRadius = CornerRadius(w * 0.008f, w * 0.008f)
+                        )
+                        drawCircle(color = palette.tonearmHighlight, radius = w * 0.009f, center = Offset(headX, headY + h * 0.003f))
+                    }
+                    drawCircle(color = Color(0xFF282A2E), radius = w * 0.025f, center = pivot)
+                }
+            }
+
+            Spacer(Modifier.weight(0.6f))
+
+            // Track Title / Artist + Like
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = track.title,
+                        color = palette.inkPrimary,
+                        fontSize = 23.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = track.displaySubtitle,
+                        color = palette.inkSecondary,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(onClick = { controller.toggleCurrentTrackLike() }) {
+                    Icon(
+                        imageVector = if (playerState.isCurrentLiked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
+                        contentDescription = "Like",
+                        tint = if (playerState.isCurrentLiked) palette.accent else palette.inkSecondary,
+                        modifier = Modifier.size(27.dp)
+                    )
+                }
+            }
+
+            if (palette.showActionStrip) {
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = onOpenLyrics) {
+                        Icon(Icons.Outlined.Lyrics, "Lyrics", tint = palette.inkSecondary, modifier = Modifier.size(22.dp))
+                    }
+                    IconButton(onClick = { onOpenEqualizer?.invoke() }) {
+                        Icon(Icons.Outlined.GraphicEq, "Sound FX", tint = palette.inkSecondary, modifier = Modifier.size(22.dp))
+                    }
+                    IconButton(onClick = onOpenQueue) {
+                        Icon(Icons.AutoMirrored.Outlined.QueueMusic, "Queue", tint = palette.inkSecondary, modifier = Modifier.size(22.dp))
+                    }
+                    IconButton(onClick = onOpenOptions) {
+                        Icon(Icons.Outlined.MoreHoriz, "Options", tint = palette.inkSecondary, modifier = Modifier.size(22.dp))
+                    }
+                }
+            } else {
+                Spacer(Modifier.height(26.dp))
+            }
+
+            // Minimalist thin scrubber
+            Slider(
+                value = activeProgress,
+                onValueChange = { dragFraction = it },
+                onValueChangeFinished = {
+                    dragFraction?.let(onSeek)
+                    dragFraction = null
+                },
+                colors = SliderDefaults.colors(
+                    thumbColor = palette.inkPrimary,
+                    activeTrackColor = palette.inkPrimary,
+                    inactiveTrackColor = palette.inkPrimary.copy(alpha = 0.18f)
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(fmtStyleTime(playerState.positionMs), color = palette.inkSecondary, fontSize = 11.5.sp)
+                Text(fmtStyleTime(playerState.durationMs), color = palette.inkSecondary, fontSize = 11.5.sp)
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            // Transport bar with circular outline play/pause button
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = { controller.cycleRepeatMode() }) {
+                    Icon(
+                        if (playerState.repeatMode == MusicRepeatMode.ONE) Icons.Outlined.RepeatOne else Icons.Outlined.Repeat,
+                        contentDescription = "Repeat",
+                        tint = if (playerState.repeatMode == MusicRepeatMode.OFF) palette.inkSecondary else palette.accent,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+                IconButton(onClick = { controller.skipPrevious() }) {
+                    Icon(Icons.Rounded.SkipPrevious, "Previous", tint = palette.inkPrimary, modifier = Modifier.size(34.dp))
+                }
+                Box(
+                    modifier = Modifier
+                        .size(70.dp)
+                        .clip(CircleShape)
+                        .background(if (palette.isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.25f))
+                        .border(1.8.dp, palette.inkPrimary.copy(alpha = if (palette.isDark) 0.72f else 0.85f), CircleShape)
+                        .clickable { controller.togglePlayPause() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (playerState.isBuffering) {
+                        CircularProgressIndicator(color = palette.inkPrimary, strokeWidth = 2.4.dp, modifier = Modifier.size(28.dp))
+                    } else {
+                        Icon(
+                            imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = "Play/Pause",
+                            tint = palette.inkPrimary,
+                            modifier = Modifier.size(36.dp)
+                        )
+                    }
+                }
+                IconButton(onClick = { controller.skipNext() }) {
+                    Icon(Icons.Rounded.SkipNext, "Next", tint = palette.inkPrimary, modifier = Modifier.size(34.dp))
+                }
+                IconButton(onClick = onOpenQueue) {
+                    Icon(Icons.AutoMirrored.Outlined.QueueMusic, "Queue", tint = palette.inkSecondary, modifier = Modifier.size(24.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PeekVinylWavePlayerView(
+    track: MusicTrack,
+    playerState: MusicPlayerUiState,
+    progress: Float,
+    controller: MusicPlaybackController,
+    onDismiss: () -> Unit,
+    onOpenOptions: () -> Unit,
+    onSeek: (Float) -> Unit,
+    onOpenLyrics: () -> Unit,
+    onOpenQueue: () -> Unit,
+    onOpenEqualizer: (() -> Unit)?
+) {
+    val railColor = Color(0xFF33373E)
+    val crimson = Color(0xFF8C2538)
+    val inkDark = Color(0xFF282B31)
+    val spinAngle = rememberSpinningAngle(playerState.isPlaying, periodMs = 9500)
+    var dragFraction by remember { mutableStateOf<Float?>(null) }
+    val activeProgress = dragFraction ?: progress
+
+    Box(modifier = Modifier.fillMaxSize().background(Color.White)) {
+        // Left vertical dark rail with curved notch badge
+        Canvas(modifier = Modifier.fillMaxHeight().width(76.dp)) {
+            val railW = 24.dp.toPx()
+            val notchY = 78.dp.toPx()
+            val path = Path().apply {
+                moveTo(0f, 0f)
+                lineTo(railW, 0f)
+                cubicTo(railW, notchY - 52.dp.toPx(), railW + 46.dp.toPx(), notchY - 40.dp.toPx(), railW + 46.dp.toPx(), notchY)
+                cubicTo(railW + 46.dp.toPx(), notchY + 40.dp.toPx(), railW, notchY + 52.dp.toPx(), railW, notchY + 72.dp.toPx())
+                lineTo(railW, size.height)
+                lineTo(0f, size.height)
+                close()
+            }
+            drawPath(path, color = railColor)
+        }
+
+        // Gradient crimson music note badge inside notch
+        Box(
+            modifier = Modifier
+                .statusBarsPadding()
+                .padding(start = 18.dp, top = 26.dp)
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(Brush.linearGradient(listOf(Color(0xFFC2435D), crimson)))
+                .clickable(onClick = onDismiss),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Rounded.MusicNote, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(22.dp))
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .padding(start = 34.dp, end = 22.dp, top = 12.dp, bottom = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Top bar
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 42.dp, top = 18.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Favorite music",
+                    color = inkDark,
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 0.4.sp
+                )
+                IconButton(onClick = onOpenOptions) {
+                    Icon(Icons.Outlined.MoreHoriz, "More", tint = inkDark, modifier = Modifier.size(26.dp))
+                }
+            }
+
+            Spacer(Modifier.weight(0.55f))
+
+            // Rounded square album art + peeking spinning vinyl record
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(260.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                // Peeking vinyl disc behind right edge
+                Box(
+                    modifier = Modifier
+                        .size(204.dp)
+                        .offset(x = 58.dp)
+                        .graphicsLayer { rotationZ = spinAngle }
+                        .clip(CircleShape)
+                        .background(Color(0xFF1A1B1E)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val c = Offset(size.width / 2f, size.height / 2f)
+                        val r = size.minDimension / 2f
+                        for (i in 1..6) {
+                            drawCircle(
+                                color = Color.White.copy(alpha = 0.06f),
+                                radius = r * (0.48f + i * 0.075f),
+                                center = c,
+                                style = Stroke(width = 1.4f)
+                            )
+                        }
+                        drawCircle(color = crimson, radius = r * 0.34f, center = c)
+                    }
+                }
+
+                // Foreground square rounded art card with soft deep drop shadow
+                AsyncImage(
+                    model = rememberKestrelImageRequest(upgradeMusicArtworkUrl(track.thumbnailUrl, 1000), width = 760, height = 760),
+                    contentDescription = track.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(226.dp)
+                        .offset(x = (-22).dp)
+                        .shadow(elevation = 28.dp, shape = RoundedCornerShape(28.dp), ambientColor = Color(0x55000000), spotColor = Color(0x55000000))
+                        .clip(RoundedCornerShape(28.dp))
+                        .clickable { controller.togglePlayPause() }
+                )
+            }
+
+            Spacer(Modifier.weight(0.5f))
+
+            // Bold uppercase title + subtitle
+            Text(
+                text = track.title.uppercase(Locale.US),
+                color = inkDark,
+                fontSize = 23.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 2.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = track.displaySubtitle,
+                color = Color(0xFF7B7F87),
+                fontSize = 13.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Spacer(Modifier.height(24.dp))
+
+            // Organic wavy S-curve progress scrubber
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(64.dp)
+                    .pointerInput(Unit) {
+                        detectTapGestures { offset ->
+                            onSeek((offset.x / size.width.toFloat()).coerceIn(0f, 1f))
+                        }
+                    }
+                    .pointerInput(Unit) {
+                        detectHorizontalDragGestures(
+                            onDragEnd = {
+                                dragFraction?.let(onSeek)
+                                dragFraction = null
+                            },
+                            onDragCancel = { dragFraction = null },
+                            onHorizontalDrag = { change, _ ->
+                                change.consume()
+                                dragFraction = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
+                            }
+                        )
+                    }
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val w = size.width
+                    val midY = size.height * 0.5f
+                    val amp = size.height * 0.34f
+                    val fullPath = Path().apply {
+                        moveTo(0f, midY - amp * 0.45f)
+                        cubicTo(w * 0.25f, midY + amp * 1.45f, w * 0.58f, midY - amp * 1.45f, w, midY + amp * 0.72f)
+                    }
+                    drawPath(
+                        fullPath,
+                        color = Color(0xFFCBCFD6),
+                        style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round)
+                    )
+                    val measure = PathMeasure().apply { setPath(fullPath, false) }
+                    val stopDist = measure.length * activeProgress.coerceIn(0f, 1f)
+                    val segPath = Path()
+                    measure.getSegment(0f, stopDist, segPath, true)
+                    drawPath(
+                        segPath,
+                        brush = Brush.horizontalGradient(listOf(Color(0xFFDDE0E6), inkDark)),
+                        style = Stroke(width = 3.6.dp.toPx(), cap = StrokeCap.Round)
+                    )
+                    val thumbPos = measure.getPosition(stopDist)
+                    drawCircle(color = Color.White, radius = 9.5.dp.toPx(), center = thumbPos)
+                    drawCircle(color = crimson, radius = 6.8.dp.toPx(), center = thumbPos)
+                }
+            }
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(fmtStyleTime(playerState.positionMs), color = Color(0xFF6B7078), fontSize = 12.5.sp)
+                Text(fmtStyleTime(playerState.durationMs), color = Color(0xFF6B7078), fontSize = 12.5.sp)
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            // Transport bar with glowing crimson circular Play button
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = { controller.cycleRepeatMode() }) {
+                    Icon(
+                        if (playerState.repeatMode == MusicRepeatMode.ONE) Icons.Outlined.RepeatOne else Icons.Outlined.Repeat,
+                        contentDescription = "Repeat",
+                        tint = if (playerState.repeatMode == MusicRepeatMode.OFF) inkDark else crimson,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+                IconButton(onClick = { controller.skipPrevious() }) {
+                    Icon(Icons.Rounded.SkipPrevious, "Previous", tint = inkDark, modifier = Modifier.size(34.dp))
+                }
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .shadow(elevation = 18.dp, shape = CircleShape, ambientColor = crimson, spotColor = crimson)
+                        .clip(CircleShape)
+                        .background(crimson)
+                        .clickable { controller.togglePlayPause() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (playerState.isBuffering) {
+                        CircularProgressIndicator(color = Color.White, strokeWidth = 2.4.dp, modifier = Modifier.size(28.dp))
+                    } else {
+                        Icon(
+                            imageVector = if (playerState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = "Play/Pause",
+                            tint = Color.White,
+                            modifier = Modifier.size(36.dp)
+                        )
+                    }
+                }
+                IconButton(onClick = { controller.skipNext() }) {
+                    Icon(Icons.Rounded.SkipNext, "Next", tint = inkDark, modifier = Modifier.size(34.dp))
+                }
+                IconButton(onClick = { onOpenEqualizer?.invoke() ?: onOpenQueue() }) {
+                    Icon(Icons.Outlined.GraphicEq, "Equalizer", tint = inkDark, modifier = Modifier.size(24.dp))
+                }
+            }
+        }
+    }
 }

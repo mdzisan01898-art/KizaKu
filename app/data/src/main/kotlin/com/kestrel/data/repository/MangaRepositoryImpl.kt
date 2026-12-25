@@ -72,6 +72,7 @@ import okhttp3.Request
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
+import com.kestrel.pluginhost.mangafire.MangaFireV2Provider
 import com.kestrel.pluginhost.kizaku.ZakuMangaSourceAdapter
 import com.kestrel.pluginhost.kizaku.ZakuRuntime
 import com.kestrel.pluginhost.kizaku.isMangaCategory
@@ -112,7 +113,7 @@ class MangaRepositoryImpl @Inject constructor(
     private val summaryCache = ConcurrentHashMap<String, MangaSummary>()
     private val anymeXMangaProviders = ConcurrentHashMap<String, MangaSourceProvider>()
     private val scriptNovelProviders = ConcurrentHashMap<String, MangaSourceProvider>()
-    private val zakuMangaProviders = ConcurrentHashMap<String, ZakuMangaSourceAdapter>()
+    private val zakuMangaProviders = ConcurrentHashMap<String, MangaSourceProvider>()
     private val zakuNovelProviders = ConcurrentHashMap<String, ZakuMangaSourceAdapter>()
     private val failedLoadCooldownUntil = ConcurrentHashMap<String, Long>()
     private val zakuExtensionsFlow = ZakuRuntime.engine(context).providersFlow
@@ -122,8 +123,11 @@ class MangaRepositoryImpl @Inject constructor(
             buildList {
                 active.forEach { (record, provider) ->
                     if (provider.isMangaZakuProvider() || record.isMangaCategory()) {
-                        val adapter = ZakuMangaSourceAdapter(record, provider, isNovel = false)
-                        zakuMangaProviders[adapter.extensionId] = adapter
+                        val rawAdapter = ZakuMangaSourceAdapter(record, provider, isNovel = false)
+                        val effective: MangaSourceProvider = if (rawAdapter.baseUrl.contains("mangafire.", ignoreCase = true)) {
+                            MangaFireV2Provider(rawAdapter, okHttpClient, context)
+                        } else rawAdapter
+                        zakuMangaProviders[rawAdapter.extensionId] = effective
                         add(record.toMangaExtensionMetadata(isNovel = false))
                     }
                     if (provider.isNovelZakuProvider() || record.isNovelCategory()) {
