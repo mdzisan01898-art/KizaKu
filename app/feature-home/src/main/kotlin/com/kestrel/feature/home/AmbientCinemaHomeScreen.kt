@@ -282,7 +282,7 @@ internal fun AmbientCinemaHomeScreen(
                             state = pagerState,
                             modifier = Modifier.fillMaxWidth()
                         ) { page ->
-                            val item = heroItems[page]
+                            val item = heroItems.getOrNull(page) ?: return@HorizontalPager
                             val details = state.heroDetails[heroKey(item)]
                             val inMyList = "${item.providerId}:${item.id}" in watchlistKeys
                             AmbientHeroBillboard(

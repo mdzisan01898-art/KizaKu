@@ -74,7 +74,7 @@ fun AnisuGlassHomeRoute(
         }
         (richRow?.items ?: homeState.rows.flatMap { it.items })
             .filter { !it.posterUrl.isNullOrBlank() }
-            .distinctBy { it.id }
+            .distinctBy { "${it.providerId}:${it.id}" }
             .take(8)
     }
 

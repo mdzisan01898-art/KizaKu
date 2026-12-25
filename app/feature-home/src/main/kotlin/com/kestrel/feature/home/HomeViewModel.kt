@@ -215,25 +215,30 @@ class HomeViewModel @Inject constructor(
                 installedPluginMetaFlow,
                 pluginSyncDone
             ) { list, pluginById, syncDone ->
-                list.filter { it.hasCatalog }.map { provider ->
-                    val meta = pluginById[provider.pluginId]
-                    val animeFlag = MediaType.ANIME in provider.supportedTypes ||
-                        MediaType.OVA in provider.supportedTypes ||
-                        provider.name.contains("anime", ignoreCase = true) ||
-                        (meta?.tvTypes?.any { it.contains("anime", ignoreCase = true) } == true)
-                    val isUniversalScraper = provider.providerId.startsWith("uscraper_")
-                    ProviderOption(
-                        providerId = provider.providerId,
-                        pluginId = provider.pluginId,
-                        name = provider.name,
-                        iconUrl = meta?.iconUrl ?: provider.iconUrl,
-                        repoType = provider.repoType,
-                        language = provider.language.ifBlank { meta?.language ?: "en" },
-                        authors = if (isUniversalScraper) listOf("Web Scraper") else meta?.authors.orEmpty(),
-                        supportedTypes = provider.supportedTypes,
-                        isAnimeSource = animeFlag
-                    )
-                } to syncDone
+                list.mapNotNull { provider ->
+                    runCatching {
+                        if (!provider.hasCatalog) return@runCatching null
+                        val meta = pluginById[provider.pluginId]
+                        val supportedTypes = provider.supportedTypes
+                        val providerName = provider.name
+                        val animeFlag = MediaType.ANIME in supportedTypes ||
+                            MediaType.OVA in supportedTypes ||
+                            providerName.contains("anime", ignoreCase = true) ||
+                            (meta?.tvTypes?.any { it.contains("anime", ignoreCase = true) } == true)
+                        val isUniversalScraper = provider.providerId.startsWith("uscraper_")
+                        ProviderOption(
+                            providerId = provider.providerId,
+                            pluginId = provider.pluginId,
+                            name = providerName,
+                            iconUrl = meta?.iconUrl ?: provider.iconUrl,
+                            repoType = provider.repoType,
+                            language = provider.language.ifBlank { meta?.language ?: "en" },
+                            authors = if (isUniversalScraper) listOf("Web Scraper") else meta?.authors.orEmpty(),
+                            supportedTypes = supportedTypes,
+                            isAnimeSource = animeFlag
+                        )
+                    }.getOrNull()
+                }.distinctBy { it.providerId } to syncDone
             }
                 .distinctUntilChanged()
                 .debounce(30L)

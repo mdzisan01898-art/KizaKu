@@ -1075,7 +1075,7 @@ private fun AnisuHeroCarouselBanner(
             beyondViewportPageCount = 1,
             modifier = Modifier.fillMaxSize()
         ) { page ->
-            val media = items[page]
+            val media = items.getOrNull(page) ?: return@HorizontalPager
             val slideDetails = heroDetails[heroKey(media)]
             val imageModel = slideDetails?.backdropUrl?.takeIf { it.isNotBlank() }
                 ?: media.backdropUrl?.takeIf { it.isNotBlank() }
@@ -1831,7 +1831,7 @@ private fun AnisuHighlightedPosterCarousel(
             beyondViewportPageCount = 1,
             modifier = Modifier.fillMaxWidth()
         ) { page ->
-            val media = items[page]
+            val media = items.getOrNull(page) ?: return@HorizontalPager
             val artUrl = media.backdropUrl?.takeIf { it.isNotBlank() } ?: media.posterUrl
             val req = rememberKestrelImageRequest(
                 url = artUrl,

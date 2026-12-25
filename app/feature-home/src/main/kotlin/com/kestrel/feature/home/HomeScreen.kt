@@ -430,7 +430,7 @@ fun HomeScreen(
                                     beyondViewportPageCount = 1,
                                     modifier = Modifier.fillMaxSize()
                                 ) { page ->
-                                    val item = heroItems[page]
+                                    val item = heroItems.getOrNull(page) ?: return@HorizontalPager
                                     val trailerKey = heroKey(item)
                                     val trailerUrl = state.heroTrailers[trailerKey]
                                     Box(
@@ -1030,7 +1030,7 @@ fun ProviderSelectorSheet(
         providers.filter { p ->
             (selectedFamily == null || p.repoType == selectedFamily) &&
                 (q.isEmpty() || p.name.lowercase(Locale.US).contains(q))
-        }
+        }.distinctBy { it.providerId }
     }
 
     Dialog(

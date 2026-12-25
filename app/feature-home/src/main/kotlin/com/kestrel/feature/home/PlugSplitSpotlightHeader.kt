@@ -122,7 +122,7 @@ internal fun PlugSplitSpotlightHeader(
             state = pagerState,
             modifier = Modifier.fillMaxSize()
         ) { page ->
-            val item = heroItems[page]
+            val item = heroItems.getOrNull(page) ?: return@HorizontalPager
             val details = heroDetails[heroKey(item)]
             val inMyList = "${item.providerId}:${item.id}" in watchlistKeys
             val artworkUrl = details?.backdropUrl ?: item.backdropUrl ?: details?.posterUrl ?: item.posterUrl

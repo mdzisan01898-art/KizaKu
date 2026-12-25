@@ -241,7 +241,7 @@ fun ShiopaShowcaseHeader(
             beyondViewportPageCount = 1,
             modifier = Modifier.fillMaxWidth()
         ) { page ->
-            val media = items[page]
+            val media = items.getOrNull(page) ?: return@HorizontalPager
             val details = heroDetails["${media.providerId}:${media.id}"]
             val artworkUrl = media.posterUrl?.takeIf { it.isNotBlank() }
                 ?: details?.posterUrl?.takeIf { it.isNotBlank() }

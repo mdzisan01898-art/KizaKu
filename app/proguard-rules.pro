@@ -177,3 +177,9 @@
 
 # Sherpa-ONNX (offline dubbing): native code and reflection look up these classes and fields by name
 -keep class com.k2fsa.sherpa.onnx.** { *; }
+
+# Keep Android's org.json.* ABI and the .hiki JSONObjecu compatibility subclass intact so R8 never
+# reorders JSONObject.put/optInt parameters or merges unrelated methods into org.json classes.
+-keep class org.json.** { *; }
+-keepclassmembers class org.json.** { *; }
+-dontwarn org.json.**

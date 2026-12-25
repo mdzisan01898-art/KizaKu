@@ -294,6 +294,8 @@ data class EffectiveUpscaleParams(
     val restoreStrength: Float,
     val lineDarkening: Float,
     val denoiseStrength: Float,
+    val debandStrength: Float = 0f,
+    val temporalDither: Boolean = false,
     val wideReach: Boolean,
     val diagonalSamples: Boolean,
     val styleShaderIndex: Int,
@@ -391,18 +393,23 @@ data class VideoUpscaleSettings(
 
         val runRestore = !stylizeLook.replacesRestorePass
         val intensity = (anime4kIntensityPercent.coerceIn(10, 100) / 100f)
+        val effDeband = if (debandingEnabled) {
+            (debandingSensitivity.coerceIn(16, 128) / 128f * 0.85f).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
 
         // When Anime4K shader mode is chosen, drive the single-pass fused GLSL kernel directly
         // so it applies immediately at 60fps with zero double-pass frame drops.
         if (anime4kMode != Anime4KShaderMode.OFF) {
             val (restore, lineDark, denoise, wide, diag, styleIdx) = when (anime4kMode) {
-                Anime4KShaderMode.MODE_A -> ShaderModeSpec(0.86f * intensity, 0.56f * intensity, 0.24f * intensity, false, true, 0)
-                Anime4KShaderMode.MODE_B -> ShaderModeSpec(0.74f * intensity, 0.44f * intensity, 0.42f * intensity, true, true, 1)
-                Anime4KShaderMode.MODE_C -> ShaderModeSpec(0.60f * intensity, 0.34f * intensity, 0.78f * intensity, false, true, 2)
-                Anime4KShaderMode.MODE_AA -> ShaderModeSpec(0.98f * intensity, 0.74f * intensity, 0.28f * intensity, true, true, 0)
-                Anime4KShaderMode.GHIBLI_STYLE -> ShaderModeSpec(0.88f * intensity, 0.22f * intensity, 0.82f * intensity, true, true, 3)
-                Anime4KShaderMode.MODE_BB -> ShaderModeSpec(0.86f * intensity, 0.52f * intensity, 0.48f * intensity, true, true, 1)
-                Anime4KShaderMode.MODE_CA -> ShaderModeSpec(0.76f * intensity, 0.48f * intensity, 0.72f * intensity, true, true, 2)
+                Anime4KShaderMode.MODE_A -> ShaderModeSpec(0.90f * intensity, 0.58f * intensity, 0.26f * intensity, false, true, 0)
+                Anime4KShaderMode.MODE_B -> ShaderModeSpec(0.78f * intensity, 0.46f * intensity, 0.44f * intensity, true, true, 1)
+                Anime4KShaderMode.MODE_C -> ShaderModeSpec(0.66f * intensity, 0.36f * intensity, 0.82f * intensity, false, true, 2)
+                Anime4KShaderMode.MODE_AA -> ShaderModeSpec(1.00f * intensity, 0.76f * intensity, 0.30f * intensity, true, true, 0)
+                Anime4KShaderMode.GHIBLI_STYLE -> ShaderModeSpec(0.90f * intensity, 0.26f * intensity, 0.84f * intensity, true, true, 3)
+                Anime4KShaderMode.MODE_BB -> ShaderModeSpec(0.90f * intensity, 0.56f * intensity, 0.50f * intensity, true, true, 1)
+                Anime4KShaderMode.MODE_CA -> ShaderModeSpec(0.82f * intensity, 0.52f * intensity, 0.76f * intensity, true, true, 2)
                 Anime4KShaderMode.OFF -> ShaderModeSpec(0f, 0f, 0f, false, false, 0)
             }
             val tierCapW = if (anime4kPerfTier == Anime4KPerfTier.MID_RANGE) 1920 else maxResolution.maxWidth
@@ -413,6 +420,8 @@ data class VideoUpscaleSettings(
                 restoreStrength = restore.coerceIn(0f, 1f),
                 lineDarkening = lineDark.coerceIn(0f, 1f),
                 denoiseStrength = denoise.coerceIn(0f, 1f),
+                debandStrength = effDeband,
+                temporalDither = temporalDither && debandingEnabled,
                 wideReach = wide,
                 diagonalSamples = diag,
                 styleShaderIndex = styleIdx,
@@ -488,6 +497,8 @@ data class VideoUpscaleSettings(
             restoreStrength = (baseRestore * intensity).coerceIn(0f, 1f),
             lineDarkening = (baseLineDark * intensity).coerceIn(0f, 1f),
             denoiseStrength = (baseDenoise * intensity).coerceIn(0f, 1f),
+            debandStrength = effDeband,
+            temporalDither = temporalDither && debandingEnabled,
             wideReach = baseWide,
             diagonalSamples = baseDiag,
             styleShaderIndex = enhanceStyle.shaderIndex,
@@ -526,6 +537,7 @@ data class VideoUpscaleSettings(
             parts += "${qualityProfile.displayName} · ${enhanceStyle.displayName}"
         }
         parts += "${eff.samplesPerPixel} samples/px"
+        if (debandingEnabled) parts += "Deband"
         if (srcWidth > 0 && srcHeight > 0 && outWidth > 0 && outHeight > 0) {
             parts += "${srcHeight}p → ${outHeight}p"
         } else {

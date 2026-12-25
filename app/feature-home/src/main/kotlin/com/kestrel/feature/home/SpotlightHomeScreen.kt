@@ -336,7 +336,7 @@ fun SpotlightHomeScreen(
                                 flingBehavior = fastHeroFling,
                                 modifier = Modifier.fillMaxWidth()
                             ) { page ->
-                                val item = heroes[page]
+                                val item = heroes.getOrNull(page) ?: return@HorizontalPager
                                 val artworkUrl = if (useHighlighted) {
                                     item.backdropUrl?.takeIf { it.isNotBlank() } ?: item.posterUrl
                                 } else {

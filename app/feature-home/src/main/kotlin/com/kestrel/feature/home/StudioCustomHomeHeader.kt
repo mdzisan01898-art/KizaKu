@@ -291,7 +291,7 @@ fun StudioCustomHomeHeader(
                                 .fillMaxSize()
                                 .offset(x = posterOffX, y = posterOffY)
                         ) { page ->
-                            val item = heroItems[page]
+                            val item = heroItems.getOrNull(page) ?: return@HorizontalPager
                             val signedOffset = (pagerState.currentPage - page) + pagerState.currentPageOffsetFraction
                             val absOffset = signedOffset.absoluteValue.coerceIn(0f, 1f)
                             val scale = lerp(1f, studio.headerSidePosterScale.coerceIn(0.60f, 0.96f), absOffset)
@@ -366,7 +366,7 @@ fun StudioCustomHomeHeader(
                                 .offset(x = posterOffX, y = posterOffY)
                                 .padding(horizontal = if (posterCorner > 0.dp) 10.dp else 0.dp, vertical = 4.dp)
                         ) { page ->
-                            val item = heroItems[page]
+                            val item = heroItems.getOrNull(page) ?: return@HorizontalPager
                             val shape = RoundedCornerShape(posterCorner)
                             Box(
                                 modifier = Modifier

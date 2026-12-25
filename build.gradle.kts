@@ -15,6 +15,12 @@ plugins {
 // Replaces the per-module `kotlinOptions { jvmTarget = "11" }` blocks
 // (the kotlinOptions DSL is an error since Kotlin 2.2).
 subprojects {
+    // kotatsu-parsers pulls desktop org.json:json:20240303 at runtime, which collides with Android's
+    // bootclasspath org.json.* APIs and causes R8 to reorder JSONObject.put/optInt parameters and
+    // merge unrelated classes into JSONObject$Null / JSONParserConfiguration. Exclude it globally.
+    configurations.configureEach {
+        exclude(group = "org.json", module = "json")
+    }
     tasks.withType<KotlinCompile>().configureEach {
         compilerOptions.jvmTarget.set(JvmTarget.JVM_11)
     }

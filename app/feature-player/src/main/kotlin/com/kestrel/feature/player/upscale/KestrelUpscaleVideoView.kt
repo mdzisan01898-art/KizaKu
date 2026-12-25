@@ -7,19 +7,22 @@ import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.opengl.GLSurfaceView
 import android.util.AttributeSet
+import android.util.Log
 import android.view.Surface
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.delay
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
@@ -29,7 +32,77 @@ import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.SubtitleView
 import com.kestrel.core.preferences.SubtitleStudioPrefs
 import com.kestrel.domain.model.AppCustomizeSettings
+import kotlinx.coroutines.delay
 import java.util.concurrent.atomic.AtomicBoolean
+import javax.microedition.khronos.egl.EGL10
+import javax.microedition.khronos.egl.EGLConfig
+import javax.microedition.khronos.egl.EGLDisplay
+
+/**
+ * Safe OpenGL ES 2.0 [GLSurfaceView.EGLConfigChooser] that never throws
+ * `IllegalArgumentException: No configs match configSpec` on devices whose GPU/surface
+ * only exposes RGB_888, RGB_565, or non-zero depth/stencil configs.
+ */
+private class SafeEs2ConfigChooser(
+    private val onNoConfig: () -> Unit
+) : GLSurfaceView.EGLConfigChooser {
+    override fun chooseConfig(egl: EGL10, display: EGLDisplay): EGLConfig {
+        val candidates = listOf(
+            intArrayOf(
+                EGL10.EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+                EGL10.EGL_SURFACE_TYPE, EGL10.EGL_WINDOW_BIT,
+                EGL10.EGL_RED_SIZE, 8,
+                EGL10.EGL_GREEN_SIZE, 8,
+                EGL10.EGL_BLUE_SIZE, 8,
+                EGL10.EGL_ALPHA_SIZE, 8,
+                EGL10.EGL_DEPTH_SIZE, 0,
+                EGL10.EGL_STENCIL_SIZE, 0,
+                EGL10.EGL_NONE
+            ),
+            intArrayOf(
+                EGL10.EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+                EGL10.EGL_SURFACE_TYPE, EGL10.EGL_WINDOW_BIT,
+                EGL10.EGL_RED_SIZE, 8,
+                EGL10.EGL_GREEN_SIZE, 8,
+                EGL10.EGL_BLUE_SIZE, 8,
+                EGL10.EGL_NONE
+            ),
+            intArrayOf(
+                EGL10.EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+                EGL10.EGL_SURFACE_TYPE, EGL10.EGL_WINDOW_BIT,
+                EGL10.EGL_RED_SIZE, 5,
+                EGL10.EGL_GREEN_SIZE, 6,
+                EGL10.EGL_BLUE_SIZE, 5,
+                EGL10.EGL_NONE
+            ),
+            intArrayOf(
+                EGL10.EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+                EGL10.EGL_SURFACE_TYPE, EGL10.EGL_WINDOW_BIT,
+                EGL10.EGL_NONE
+            )
+        )
+        val numConfig = IntArray(1)
+        val single = arrayOfNulls<EGLConfig>(1)
+        for (spec in candidates) {
+            if (egl.eglChooseConfig(display, spec, single, 1, numConfig) &&
+                numConfig[0] > 0 &&
+                single[0] != null
+            ) {
+                return single[0]!!
+            }
+        }
+        // Final fallback: enumerate any EGL config exposed by the display.
+        if (egl.eglGetConfigs(display, single, 1, numConfig) && numConfig[0] > 0 && single[0] != null) {
+            return single[0]!!
+        }
+        onNoConfig()
+        throw IllegalStateException("No compatible OpenGL ES 2.0 EGLConfig available")
+    }
+
+    companion object {
+        private const val EGL_OPENGL_ES2_BIT = 4
+    }
+}
 
 /**
  * Hardware-accelerated OpenGL ES 2.0 video surface for real-time Anime4K, Ghibli Style,
@@ -52,22 +125,27 @@ class KestrelUpscaleVideoView @JvmOverloads constructor(
         onGlError: (String) -> Unit
     ) {
         if (!isInitialized.compareAndSet(false, true)) return
-        setEGLContextClientVersion(2)
-        setEGLConfigChooser(8, 8, 8, 8, 0, 0)
-        holder.setFormat(PixelFormat.RGBA_8888)
-        preserveEGLContextOnPause = true
-        keepScreenOn = true
+        try {
+            setEGLContextClientVersion(2)
+            setEGLConfigChooser(SafeEs2ConfigChooser { post { onGlError("NO_EGL_CONFIG") } })
+            runCatching { holder.setFormat(PixelFormat.RGBA_8888) }
+            preserveEGLContextOnPause = true
+            keepScreenOn = true
 
-        val glRenderer = UpscaleGlRenderer(
-            requestRenderCallback = { requestRender() },
-            onSurfaceReady = onSurfaceReady,
-            onSurfaceDestroyed = onSurfaceDestroyed,
-            onOutputSizeChanged = onOutputSizeChanged,
-            onGlError = onGlError
-        )
-        rendererRef = glRenderer
-        setRenderer(glRenderer)
-        renderMode = RENDERMODE_WHEN_DIRTY
+            val glRenderer = UpscaleGlRenderer(
+                requestRenderCallback = { runCatching { requestRender() } },
+                onSurfaceReady = onSurfaceReady,
+                onSurfaceDestroyed = onSurfaceDestroyed,
+                onOutputSizeChanged = onOutputSizeChanged,
+                onGlError = onGlError
+            )
+            rendererRef = glRenderer
+            setRenderer(glRenderer)
+            renderMode = RENDERMODE_WHEN_DIRTY
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to configure KestrelUpscaleVideoView", t)
+            post { onGlError(t.message ?: "GL_INIT_FAILED") }
+        }
     }
 
     fun updateSettings(settings: VideoUpscaleSettings, isPlaying: Boolean) {
@@ -75,9 +153,11 @@ class KestrelUpscaleVideoView @JvmOverloads constructor(
         val wantContinuous = settings.needsContinuousAnimation && isPlaying
         if (continuousAnimEnabled != wantContinuous) {
             continuousAnimEnabled = wantContinuous
-            renderMode = if (wantContinuous) RENDERMODE_CONTINUOUSLY else RENDERMODE_WHEN_DIRTY
+            runCatching {
+                renderMode = if (wantContinuous) RENDERMODE_CONTINUOUSLY else RENDERMODE_WHEN_DIRTY
+            }
         }
-        requestRender()
+        runCatching { requestRender() }
     }
 
     fun updateCompareSplit(splitFraction: Float) {
@@ -92,11 +172,22 @@ class KestrelUpscaleVideoView @JvmOverloads constructor(
         rendererRef?.updateResizeMode(resizeMode)
     }
 
+    /**
+     * Must be invoked AFTER ExoPlayer has detached from the surface on the main thread,
+     * guaranteeing MediaCodec never writes to a released BufferQueue.
+     */
     fun releaseResources() {
         val renderer = rendererRef ?: return
-        queueEvent {
-            renderer.releaseOnGlThread()
+        renderer.markPlayerDetached()
+        runCatching {
+            queueEvent {
+                renderer.releaseOnGlThread()
+            }
         }
+    }
+
+    companion object {
+        private const val TAG = "KestrelUpscaleView"
     }
 }
 
@@ -118,12 +209,30 @@ fun KestrelGlPlayerVideoSurface(
     onGlError: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var activeCues by remember { mutableStateOf(exoPlayer.currentCues.cues) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var activeCues by remember { mutableStateOf(runCatching { exoPlayer.currentCues.cues }.getOrDefault(emptyList())) }
     var glViewRef by remember { mutableStateOf<KestrelUpscaleVideoView?>(null) }
     var firstFrameRendered by remember(exoPlayer) { mutableStateOf(false) }
     var attachedSurface by remember(exoPlayer) { mutableStateOf<Surface?>(null) }
+    val surfaceActive = remember(exoPlayer) { AtomicBoolean(true) }
+
+    DisposableEffect(lifecycleOwner, glViewRef) {
+        val view = glViewRef
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> runCatching { view?.onResume() }
+                Lifecycle.Event.ON_PAUSE -> runCatching { view?.onPause() }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     DisposableEffect(exoPlayer) {
+        surfaceActive.set(true)
         val listener = object : Player.Listener {
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 glViewRef?.updateVideoGeometry(
@@ -141,9 +250,9 @@ fun KestrelGlPlayerVideoSurface(
                 activeCues = cueGroup.cues
             }
         }
-        exoPlayer.addListener(listener)
-        val initialSize = exoPlayer.videoSize
-        if (initialSize.width > 0 && initialSize.height > 0) {
+        runCatching { exoPlayer.addListener(listener) }
+        val initialSize = runCatching { exoPlayer.videoSize }.getOrNull()
+        if (initialSize != null && initialSize.width > 0 && initialSize.height > 0) {
             glViewRef?.updateVideoGeometry(
                 width = initialSize.width,
                 height = initialSize.height,
@@ -151,23 +260,31 @@ fun KestrelGlPlayerVideoSurface(
             )
         }
         onDispose {
-            exoPlayer.removeListener(listener)
+            surfaceActive.set(false)
+            runCatching { exoPlayer.removeListener(listener) }
             attachedSurface?.let { s ->
                 runCatching { exoPlayer.clearVideoSurface(s) }
             }
             attachedSurface = null
+            glViewRef?.releaseResources()
         }
     }
 
-    // Black-screen watchdog: if ExoPlayer plays audio and advances position for >1.8s on GL
-    // without delivering a single rendered video frame, immediately fall back to native SurfaceView.
+    // Black-screen watchdog: if ExoPlayer plays audio and advances position for >3.5s on GL
+    // without delivering a single rendered video frame, fall back to native SurfaceView.
     LaunchedEffect(exoPlayer, firstFrameRendered, isPlaying) {
         if (firstFrameRendered || !isPlaying) return@LaunchedEffect
-        val startPos = exoPlayer.currentPosition
-        delay(1_800L)
-        val advanced = exoPlayer.currentPosition - startPos
-        val hasVideoTrack = exoPlayer.videoFormat != null || (exoPlayer.videoSize.width > 0 && exoPlayer.videoSize.height > 0)
-        if (!firstFrameRendered && exoPlayer.playbackState == Player.STATE_READY && exoPlayer.isPlaying && (advanced > 450L || hasVideoTrack)) {
+        val startPos = runCatching { exoPlayer.currentPosition }.getOrDefault(0L)
+        delay(3_500L)
+        if (!surfaceActive.get() || firstFrameRendered) return@LaunchedEffect
+        val advanced = runCatching { exoPlayer.currentPosition - startPos }.getOrDefault(0L)
+        val hasVideoTrack = runCatching {
+            exoPlayer.videoFormat != null || (exoPlayer.videoSize.width > 0 && exoPlayer.videoSize.height > 0)
+        }.getOrDefault(false)
+        val readyAndPlaying = runCatching {
+            exoPlayer.playbackState == Player.STATE_READY && exoPlayer.isPlaying
+        }.getOrDefault(false)
+        if (!firstFrameRendered && readyAndPlaying && (advanced > 900L && hasVideoTrack)) {
             onGlError("GL_BLACK_FRAME_WATCHDOG")
         }
     }
@@ -179,12 +296,17 @@ fun KestrelGlPlayerVideoSurface(
                     glViewRef = this
                     initialize(
                         onSurfaceReady = { surface ->
-                            attachedSurface = surface
-                            firstFrameRendered = false
-                            exoPlayer.setVideoSurface(surface)
-                            val vs = exoPlayer.videoSize
-                            if (vs.width > 0 && vs.height > 0) {
-                                updateVideoGeometry(vs.width, vs.height, vs.pixelWidthHeightRatio)
+                            if (!surfaceActive.get() || !surface.isValid) return@initialize
+                            runCatching {
+                                attachedSurface = surface
+                                firstFrameRendered = false
+                                exoPlayer.setVideoSurface(surface)
+                                val vs = exoPlayer.videoSize
+                                if (vs.width > 0 && vs.height > 0) {
+                                    updateVideoGeometry(vs.width, vs.height, vs.pixelWidthHeightRatio)
+                                }
+                            }.onFailure { err ->
+                                onGlError(err.message ?: "SET_SURFACE_FAILED")
                             }
                         },
                         onSurfaceDestroyed = { surface ->
@@ -209,6 +331,7 @@ fun KestrelGlPlayerVideoSurface(
             },
             onRelease = { view ->
                 view.releaseResources()
+                runCatching { view.onPause() }
                 if (glViewRef === view) glViewRef = null
             },
             modifier = Modifier.fillMaxSize()

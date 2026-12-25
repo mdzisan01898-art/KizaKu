@@ -131,6 +131,26 @@ fun ColorAndShadersSheet(
                     Text("Before · Original", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
 
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .statusBarsPadding()
+                        .padding(end = 16.dp, top = 56.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF0E131D).copy(alpha = 0.78f))
+                        .border(1.dp, Color(0xFF22D3EE).copy(alpha = 0.65f), CircleShape)
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    val afterLabel = if (settings.anime4kMode != Anime4KShaderMode.OFF) {
+                        "After · ${settings.anime4kMode.displayName}"
+                    } else if (settings.upscaleEnabled) {
+                        "After · ${settings.qualityProfile.displayName}"
+                    } else {
+                        "After · Graded"
+                    }
+                    Text(afterLabel, color = Color(0xFF22D3EE), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+
                 // Vertical Cyan Divider + Drag Handle
                 Box(
                     modifier = Modifier
@@ -266,7 +286,7 @@ fun ColorAndShadersSheet(
                         }
                     }
 
-                    // Inline Intensity Slider when on Shaders tab
+                    // Inline Intensity Slider + Deband toggle when on Shaders tab
                     if (activeTab == ColorShadersDrawerTab.SHADERS) {
                         Row(
                             modifier = Modifier
@@ -290,6 +310,28 @@ fun ColorAndShadersSheet(
                                     inactiveTrackColor = colors.surfaceHigh
                                 ),
                                 modifier = Modifier.width(108.dp).height(24.dp)
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (settings.debandingEnabled) colors.accentDim else colors.surfaceLow)
+                                .border(
+                                    1.dp,
+                                    if (settings.debandingEnabled) colors.accent else colors.borderSubtle,
+                                    CircleShape
+                                )
+                                .clickable {
+                                    onUpdateSettings(settings.copy(debandingEnabled = !settings.debandingEnabled))
+                                }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = if (settings.debandingEnabled) "Deband ON" else "Deband OFF",
+                                color = if (settings.debandingEnabled) colors.accent else colors.textSecondary,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }

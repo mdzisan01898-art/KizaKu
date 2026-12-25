@@ -76,3 +76,8 @@
 -keep interface com.kizaku.sdk.** { *; }
 -keep enum com.kizaku.sdk.** { *; }
 -keep class com.kestrel.pluginhost.kizaku.** { *; }
+
+# Keep org.json.JSONObjecu (.hiki DEX compatibility subclass) and prevent R8 from altering org.json.*
+-keep class org.json.** { *; }
+-keepclassmembers class org.json.** { *; }
+-dontwarn org.json.**

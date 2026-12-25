@@ -883,7 +883,7 @@ private fun TvProviderPickerModal(
                     )
                 }
 
-                items(providers, key = { it.providerId }) { provider ->
+                items(providers.distinctBy { it.providerId }, key = { it.providerId }) { provider ->
                     val isSelected = selectedProviderId == provider.providerId
                     val sourceKind = provider.repoType.name.lowercase(Locale.US)
                         .replaceFirstChar { it.uppercase(Locale.US) }
