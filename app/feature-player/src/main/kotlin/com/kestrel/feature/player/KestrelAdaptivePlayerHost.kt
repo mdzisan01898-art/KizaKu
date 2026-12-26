@@ -101,6 +101,7 @@ fun KestrelAdaptivePlayerHost(
     subtitleTracks: List<String> = emptyList(),
     onOrientationChanged: (Boolean) -> Unit = {},
     onOverlayOpenChanged: (Boolean) -> Unit = {},
+    onHudSpinnerActiveChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -118,6 +119,11 @@ fun KestrelAdaptivePlayerHost(
     }
     LaunchedEffect(activeDrawer, showColorShadersDrawer) {
         onOverlayOpenChanged(activeDrawer != KizakuPlayerDrawerKind.NONE || showColorShadersDrawer)
+    }
+    val hudHandlesSpinner = (isLandscapeMode && uiStyle.landscapePlayerStyle != KizakuLandscapePlayerStyle.KIZAKU_CINEMA) ||
+        (!isLandscapeMode && uiStyle.portraitPlayerStyle == KizakuPortraitPlayerStyle.CLASSIC_PORTRAIT)
+    LaunchedEffect(hudHandlesSpinner) {
+        onHudSpinnerActiveChanged(hudHandlesSpinner)
     }
 
     DisposableEffect(activity, isLandscapeMode) {

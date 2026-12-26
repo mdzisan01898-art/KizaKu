@@ -25,7 +25,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -384,7 +386,7 @@ fun KizakuSeparateAudioSheet(
             HudCircleButton(Icons.Outlined.Close, "Close", onClose, sizeDp = 34)
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(audioTracks, key = { it }) { track ->
+            itemsIndexed(audioTracks, key = { idx, track -> "$idx:$track" }) { _, track ->
                 val active = track == selectedAudio
                 Row(
                     modifier = Modifier
@@ -474,7 +476,7 @@ fun KizakuSeparateSubtitlesSheet(
             }
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(listOf("Off / None") + sourceSubtitles, key = { it }) { track ->
+                itemsIndexed(listOf("Off / None") + sourceSubtitles, key = { idx, track -> "$idx:$track" }) { _, track ->
                     val active = track == selectedSubtitle
                     Row(
                         modifier = Modifier
@@ -528,7 +530,7 @@ fun KizakuPosteredEpisodesSheet(
             HudCircleButton(Icons.Outlined.Close, "Close", onClose, sizeDp = 34)
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(session.details.episodes, key = { it.id }) { ep ->
+            itemsIndexed(session.details.episodes, key = { idx, ep -> "$idx:${ep.id}:${ep.dataUrl.hashCode()}" }) { _, ep ->
                 val active = ep.id == session.selectedEpisode?.id
                 Row(
                     modifier = Modifier
@@ -610,11 +612,10 @@ fun KizakuSourcesFilterSheet(
             Text("Stream Sources (${filtered.size})", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
             HudCircleButton(Icons.Outlined.Close, "Close", onClose, sizeDp = 34)
         }
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
+        LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            providers.forEach { prov ->
+            itemsIndexed(providers, key = { idx, prov -> "$idx:$prov" }) { _, prov ->
                 val active = filterProvider == prov
                 Box(
                     modifier = Modifier
@@ -629,7 +630,11 @@ fun KizakuSourcesFilterSheet(
             }
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(filtered, key = { it.id }) { src ->
+            itemsIndexed(
+                items = filtered,
+                key = { idx, src -> "$idx:${src.providerId}:${src.id}:${src.url.hashCode()}" },
+                contentType = { _, _ -> "source_row" }
+            ) { _, src ->
                 val active = src.id == activeSourceId
                 Row(
                     modifier = Modifier

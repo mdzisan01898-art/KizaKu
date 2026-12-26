@@ -18,6 +18,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.kestrel.core.network.KestrelCookieJar
+import com.kestrel.core.network.VideoInterceptorRegistry
 import com.kestrel.core.preferences.KestrelAtelierStore
 import com.kestrel.core.preferences.KestrelNetworkGate
 import com.kestrel.core.preferences.KestrelSystemDeckStore
@@ -640,7 +641,7 @@ class HighSpeedDownloadManager @Inject constructor(
                             val rangeHeader = "bytes=$currentOffset-${chunkEnds[idx]}"
                             val req = buildRequest(task, rangeHeader = rangeHeader)
                             try {
-                                turboClient.newCall(req).execute().use { resp ->
+                                clientForUrl(task.streamUrl).newCall(req).execute().use { resp ->
                                     if (!resp.isSuccessful && resp.code != 206) {
                                         throw IOException("Chunk $idx HTTP ${resp.code}")
                                     }
@@ -735,7 +736,7 @@ class HighSpeedDownloadManager @Inject constructor(
         }
 
         try {
-            turboClient.newCall(req).execute().use { response ->
+            clientForUrl(task.streamUrl).newCall(req).execute().use { response ->
                 if (!response.isSuccessful && response.code != 206) {
                     throw IOException("Server returned HTTP ${response.code}")
                 }
@@ -1071,7 +1072,7 @@ class HighSpeedDownloadManager @Inject constructor(
 
     private fun probeDirectStream(task: DownloadTask): DirectProbeResult {
         val probeReq = buildRequest(task, rangeHeader = "bytes=0-0")
-        turboClient.newCall(probeReq).execute().use { resp ->
+        clientForUrl(task.streamUrl).newCall(probeReq).execute().use { resp ->
             val contentType = resp.header("Content-Type").orEmpty().lowercase(Locale.US)
             if (contentType.contains("mpegurl") || contentType.contains("vnd.apple.mpegurl")) {
                 return DirectProbeResult(totalBytes = -1L, supportsRanges = false, isHlsPlaylist = true)
@@ -1095,7 +1096,7 @@ class HighSpeedDownloadManager @Inject constructor(
 
     private fun fetchPlaylistText(task: DownloadTask, url: String): PlaylistFetchResult {
         val req = buildRequest(task, overrideUrl = url)
-        turboClient.newCall(req).execute().use { resp ->
+        clientForUrl(url).newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("Playlist HTTP ${resp.code}")
             val body = resp.body?.string().orEmpty()
             return PlaylistFetchResult(resp.request.url.toString(), body)
@@ -1104,11 +1105,14 @@ class HighSpeedDownloadManager @Inject constructor(
 
     private fun fetchRawBytes(task: DownloadTask, url: String): ByteArray {
         val req = buildRequest(task, overrideUrl = url)
-        turboClient.newCall(req).execute().use { resp ->
+        clientForUrl(url).newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("Segment HTTP ${resp.code}")
             return resp.body?.bytes() ?: throw IOException("Empty segment response")
         }
     }
+
+    private fun clientForUrl(url: String): OkHttpClient =
+        VideoInterceptorRegistry.clientFor(turboClient, null, url)
 
     private fun buildRequest(
         task: DownloadTask,

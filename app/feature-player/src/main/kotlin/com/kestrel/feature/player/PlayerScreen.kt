@@ -187,6 +187,7 @@ import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import com.kestrel.core.network.DisguisedHlsMediaInterceptor
 import com.kestrel.core.network.KestrelGlobalInterceptors
+import com.kestrel.core.network.VideoInterceptorRegistry
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.kestrel.core.designsystem.EmptyStateView
@@ -669,58 +670,18 @@ fun PlayerScreen(
             .build()
     }
 
+    val lastLoadedSourceKeyRef = remember { arrayOf("") }
     val phoneExoPlayer = remember(
         isTvLayout,
-        if (isTvLayout) "tv_managed" else session.selectedSource.id,
+        if (isTvLayout) "tv_managed" else "phone_managed",
         decoderCompatMode,
         retryCounter
     ) {
         if (isTvLayout) {
             null
         } else {
-            val rawHeaders = buildMap {
-                putAll(session.selectedSource.headers)
-                session.selectedSource.referer?.takeIf { it.isNotBlank() }?.let { ref ->
-                    if (keys.none { it.equals("referer", ignoreCase = true) }) {
-                        put("Referer", ref)
-                    }
-                }
-                val effRef = entries.firstOrNull { it.key.equals("referer", ignoreCase = true) }?.value
-                if (!effRef.isNullOrBlank() && keys.none { it.equals("origin", ignoreCase = true) }) {
-                    runCatching {
-                        val u = java.net.URI(effRef)
-                        val scheme = u.scheme?.takeIf { it.isNotBlank() }
-                        val host = u.host?.takeIf { it.isNotBlank() }
-                        if (scheme != null && host != null) {
-                            val p = u.port
-                            val orig = if (p > 0 && p != 80 && p != 443) "$scheme://$host:$p" else "$scheme://$host"
-                            put("Origin", orig)
-                        }
-                    }
-                }
-                if (keys.none { it.equals("accept", ignoreCase = true) }) {
-                    put("Accept", "*/*")
-                }
-            }
-            val userAgent = rawHeaders.entries
-                .firstOrNull { it.key.equals("user-agent", ignoreCase = true) }
-                ?.value
-                ?.takeIf { it.isNotBlank() }
-                ?: DEFAULT_PLAYER_UA
-            val srcLower = session.selectedSource.url.lowercase()
-            val isSignedCloudUrl = srcLower.contains("r2.cloudflarestorage.com") ||
-                srcLower.contains("pixeldrain.") ||
-                srcLower.contains("x-amz-signature=")
-            // Preserve Origin on anime/movie CDNs (Gotaku, MegaCloud, AniKoto, MovieBlast, etc.)
-            // which return HTTP 403 if Origin is stripped. Only drop Referer/Origin on signed cloud URLs.
-            val requestHeaders = rawHeaders.filterKeys { k ->
-                !k.equals("user-agent", ignoreCase = true) &&
-                    !(isSignedCloudUrl && (k.equals("referer", ignoreCase = true) || k.equals("origin", ignoreCase = true)))
-            }
-
             val okHttpFactory = OkHttpDataSource.Factory(sharedPlayerHttpClient)
-                .setUserAgent(userAgent)
-                .setDefaultRequestProperties(requestHeaders)
+                .setUserAgent(DEFAULT_PLAYER_UA)
 
             val renderersFactory = KestrelDecoderCompat.buildRenderersFactory(
                 context = context,
@@ -743,17 +704,17 @@ fun PlayerScreen(
                     .setAllowAudioMixedChannelCountAdaptiveness(true)
                     .build()
             }
-            // Fast-start 4K buffer tuning: instant playback start (600ms), generous 96MB ahead buffer
-            // so high-bitrate 4K/HEVC/Remux streams play smoothly without rebuffering or stalls.
+            // Smooth, memory-safe buffer tuning: prevents 2-4s rebuffer stutter on variable-bitrate
+            // HLS CDNs while keeping RAM headroom when 200-1000+ providers are installed.
             val loadControl = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
                     /* minBufferMs = */ 25_000,
-                    /* maxBufferMs = */ 75_000,
-                    /* bufferForPlaybackMs = */ 600,
-                    /* bufferForPlaybackAfterRebufferMs = */ 1_800
+                    /* maxBufferMs = */ 60_000,
+                    /* bufferForPlaybackMs = */ 1_500,
+                    /* bufferForPlaybackAfterRebufferMs = */ 3_000
                 )
-                .setBackBuffer(/* backBufferDurationMs = */ 15_000, /* retainBackBufferFromKeyframe = */ true)
-                .setTargetBufferBytes(96 * 1024 * 1024)
+                .setBackBuffer(/* backBufferDurationMs = */ 12_000, /* retainBackBufferFromKeyframe = */ true)
+                .setTargetBufferBytes(48 * 1024 * 1024)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build()
             val audioAttrs = AudioAttributes.Builder()
@@ -805,6 +766,7 @@ fun PlayerScreen(
     }
 
     LaunchedEffect(
+        exoPlayer,
         session.selectedSource.id,
         session.selectedEpisode?.id,
         disableExternalSubtitles,
@@ -813,9 +775,20 @@ fun PlayerScreen(
         retryCounter
     ) {
         val src = session.selectedSource
+        val currentSourceKey = "${src.id}|${session.selectedEpisode?.id.orEmpty()}"
+        val isSameSourceReload = lastLoadedSourceKeyRef[0] == currentSourceKey
+        val livePosBeforeReload = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val effectiveResumePos = if (isSameSourceReload && livePosBeforeReload > 1_000L) {
+            livePosBeforeReload
+        } else {
+            session.resumePositionMs
+        }
+        lastLoadedSourceKeyRef[0] = currentSourceKey
+        val hasVideoInterceptor = VideoInterceptorRegistry.hasInterceptor(src.id, src.url)
+        val effectiveFallbackMode = if (hasVideoInterceptor) 0 else formatFallbackMode
         playerError = null
         isBuffering = true
-        val mimeType = when (formatFallbackMode) {
+        val mimeType = when (effectiveFallbackMode) {
             1, 3 -> MimeTypes.APPLICATION_M3U8
             2 -> null
             else -> inferStreamMime(src)
@@ -841,7 +814,7 @@ fun PlayerScreen(
                 source = src,
                 subtitleConfigs = subtitleConfigs,
                 mimeType = mimeType,
-                resumePositionMs = session.resumePositionMs
+                resumePositionMs = effectiveResumePos
             )
             viewModel.prewarmTvBackupServers()
         } else {
@@ -892,9 +865,10 @@ fun PlayerScreen(
                         !k.equals("connection", true) &&
                         !k.equals("keep-alive", true) &&
                         !isInvalidRefOrOrigin &&
-                        !((isSignedCloud || formatFallbackMode == 3) && (k.equals("referer", true) || k.equals("origin", true)))
+                        !((isSignedCloud || effectiveFallbackMode == 3) && (k.equals("referer", true) || k.equals("origin", true)))
                 }
-                val dsFactory = OkHttpDataSource.Factory(sharedPlayerHttpClient)
+                val sourceHttpClient = VideoInterceptorRegistry.clientFor(sharedPlayerHttpClient, src.id, src.url)
+                val dsFactory = OkHttpDataSource.Factory(sourceHttpClient)
                     .setUserAgent(ua)
                     .setDefaultRequestProperties(safeHeaders)
                 val hlsExtractorFactory = DefaultHlsExtractorFactory(
@@ -910,7 +884,7 @@ fun PlayerScreen(
                         .setAllowChunklessPreparation(false)
                         .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(8))
                         .createMediaSource(builtItem)
-                    formatFallbackMode == 2 -> ProgressiveMediaSource.Factory(
+                    effectiveFallbackMode == 2 -> ProgressiveMediaSource.Factory(
                         DefaultDataSource.Factory(context, dsFactory),
                         extractorsFactory
                     )
@@ -923,20 +897,27 @@ fun PlayerScreen(
                         .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(8))
                         .createMediaSource(builtItem)
                 }
-                exoPlayer.setMediaSource(mediaSource)
+                if (effectiveResumePos > 0L) {
+                    exoPlayer.setMediaSource(mediaSource, effectiveResumePos)
+                } else {
+                    exoPlayer.setMediaSource(mediaSource)
+                }
             } else if (mimeType == MimeTypes.APPLICATION_M3U8) {
                 val localDsFactory = DefaultDataSource.Factory(context)
                 val hlsSource = HlsMediaSource.Factory(localDsFactory)
                     .setAllowChunklessPreparation(true)
                     .createMediaSource(builtItem)
-                exoPlayer.setMediaSource(hlsSource)
+                if (effectiveResumePos > 0L) {
+                    exoPlayer.setMediaSource(hlsSource, effectiveResumePos)
+                } else {
+                    exoPlayer.setMediaSource(hlsSource)
+                }
+            } else if (effectiveResumePos > 0L) {
+                exoPlayer.setMediaItem(builtItem, effectiveResumePos)
             } else {
                 exoPlayer.setMediaItem(builtItem)
             }
             exoPlayer.prepare()
-            if (session.resumePositionMs > 0L) {
-                exoPlayer.seekTo(session.resumePositionMs)
-            }
             exoPlayer.playWhenReady = true
         }
     }
@@ -1021,6 +1002,9 @@ fun PlayerScreen(
 
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
+            private var midStreamReconnects = 0
+            private var lastListenerSourceId = ""
+
             override fun onRenderedFirstFrame() {
                 firstFrameRenderedForSource = true
             }
@@ -1037,8 +1021,14 @@ fun PlayerScreen(
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                val curId = latestSession.selectedSource.id
+                if (curId != lastListenerSourceId) {
+                    lastListenerSourceId = curId
+                    midStreamReconnects = 0
+                }
                 isBuffering = playbackState == Player.STATE_BUFFERING
                 if (playbackState == Player.STATE_READY) {
+                    midStreamReconnects = 0
                     hasReachedReadyForSource = true
                     tvPlaybackEnded = false
                     playerError = null
@@ -1164,8 +1154,6 @@ fun PlayerScreen(
                 }
             }
 
-            private var midStreamReconnects = 0
-
             private fun formatPlaybackError(error: PlaybackException): String {
                 val causeChain = generateSequence<Throwable>(error) { it.cause }.take(6).toList()
                 val httpErr = causeChain.filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()
@@ -1210,7 +1198,11 @@ fun PlayerScreen(
                     error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED ||
                     error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED ||
                     generateSequence<Throwable>(error) { it.cause }.take(6).any { it is UnrecognizedInputFormatException }
-                if (!isTvLayout && isFormatMismatch &&
+                val hasCustomInterceptor = VideoInterceptorRegistry.hasInterceptor(
+                    curSession.selectedSource.id,
+                    curSession.selectedSource.url
+                )
+                if (!isTvLayout && isFormatMismatch && !hasCustomInterceptor &&
                     !KestrelDecoderCompat.isLocalSource(curSession.selectedSource.url)
                 ) {
                     val isDeclaredHls = inferStreamMime(curSession.selectedSource) == MimeTypes.APPLICATION_M3U8
@@ -1883,12 +1875,20 @@ fun PlayerScreen(
                                 if (view.resizeMode != targetResize) {
                                     view.resizeMode = targetResize
                                 }
-                                applyTvSubtitleStyle(
-                                    playerView = view,
-                                    customize = appCustomize,
-                                    subtitlePrefs = if (isTvLayout) null else subtitlePrefs,
-                                    verticalPositionPercent = if (isTvLayout) null else anisuSubtitles.verticalPositionPercent
+                                val styleTag = Triple(
+                                    appCustomize.hashCode(),
+                                    if (isTvLayout) 0 else subtitlePrefs.hashCode(),
+                                    if (isTvLayout) 0 else anisuSubtitles.verticalPositionPercent
                                 )
+                                if (view.tag != styleTag) {
+                                    view.tag = styleTag
+                                    applyTvSubtitleStyle(
+                                        playerView = view,
+                                        customize = appCustomize,
+                                        subtitlePrefs = if (isTvLayout) null else subtitlePrefs,
+                                        verticalPositionPercent = if (isTvLayout) null else anisuSubtitles.verticalPositionPercent
+                                    )
+                                }
                             },
                             onRelease = { view -> view.player = null },
                             modifier = Modifier.fillMaxSize()
@@ -1978,6 +1978,7 @@ fun PlayerScreen(
         }
 
         var adaptiveDrawerOpen by remember { mutableStateOf(false) }
+        var hostHandlesBufferingSpinner by remember { mutableStateOf(false) }
 
         if (useStylePlayer) {
             val audioOptions = remember(currentTracks) { extractTracks(currentTracks, C.TRACK_TYPE_AUDIO) }
@@ -2115,6 +2116,7 @@ fun PlayerScreen(
                 onInteract = { interactionNonce++ },
                 onOrientationChanged = { styleLandscape = it },
                 onOverlayOpenChanged = { adaptiveDrawerOpen = it },
+                onHudSpinnerActiveChanged = { hostHandlesBufferingSpinner = it },
                 audioTracks = audioNames,
                 subtitleTracks = subtitleNames,
                 onlineSubtitleContent = {
@@ -2266,8 +2268,13 @@ fun PlayerScreen(
             )
         }
 
-        // Center buffering spinner (also visible before first frame even when controls show, avoiding confusing black 00:00 screen)
-        if (isBuffering && playerError == null && !showTvLoadingOverlay && !adaptiveDrawerOpen &&
+        // Center buffering spinner — suppress when the active HUD already renders a spinner inside its Play/Pause button.
+        val hudAlreadyShowingSpinner = useStylePlayer &&
+            hostHandlesBufferingSpinner &&
+            controlsVisible &&
+            !isControlsLocked &&
+            !adaptiveDrawerOpen
+        if (isBuffering && playerError == null && !showTvLoadingOverlay && !adaptiveDrawerOpen && !hudAlreadyShowingSpinner &&
             (!controlsVisible || isControlsLocked || !hasReachedReadyForSource || !firstFrameRenderedForSource)
         ) {
             val activeBufferingPack = if (!isTvLayout) plugState.activeBufferingUiPack else null

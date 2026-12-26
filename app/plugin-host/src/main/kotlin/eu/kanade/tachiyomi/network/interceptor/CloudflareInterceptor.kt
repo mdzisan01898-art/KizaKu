@@ -142,6 +142,27 @@ class CloudflareInterceptor(
         val responseContentType = response.header("Content-Type").orEmpty()
         response.close()
 
+        // Fast path: reuse freshly solved clearance cookies before consuming a queue slot.
+        val preQueueCookies = readCombinedCookies(urlString)
+        val preQueueUa = KestrelCookieJar.getUserAgentForHost(urlString)
+        if (preQueueCookies.contains("cf_clearance") && !preQueueUa.isNullOrBlank() &&
+            preQueueCookies != storedCookie
+        ) {
+            val quickRetry = request.newBuilder()
+                .header("User-Agent", preQueueUa)
+                .header("Cookie", mergeCookies(request.header("Cookie"), preQueueCookies))
+                .build()
+            val quickResp = runCatching { chain.proceed(quickRetry) }.getOrNull()
+            if (quickResp != null &&
+                !inspectChallenge(quickResp, urlString).isChallenge &&
+                quickResp.code != 403 &&
+                quickResp.code != 503
+            ) {
+                return quickResp
+            }
+            quickResp?.close()
+        }
+
         if (webViewWaiters.incrementAndGet() > MAX_WEBVIEW_WAITERS) {
             webViewWaiters.decrementAndGet()
             throw IOException("Cloudflare challenge queue busy for $host")
@@ -760,8 +781,8 @@ class CloudflareInterceptor(
             "api.aniskip.com",
             "api.introdb.app"
         )
-        private const val WEBVIEW_WAIT_SECONDS = 8L
-        private const val MAX_WEBVIEW_WAITERS = 3
+        private const val WEBVIEW_WAIT_SECONDS = 20L
+        private const val MAX_WEBVIEW_WAITERS = 12
         private const val CHALLENGE_TIMEOUT_SECONDS = 18L
         private const val COOKIE_POLL_MS = 450L
         private const val FAILED_HOST_COOLDOWN_MS = 30_000L

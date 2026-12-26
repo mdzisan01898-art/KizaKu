@@ -193,6 +193,15 @@ internal object NuvioPolyfill {
             return out;
           }
 
+          // Expose binary/hex encoding helpers on globalThis so scrapers like AnimeCube
+          // calling bytesToHex/hexToBytes directly never throw ReferenceError.
+          global.bytesToHex = global.bytesToHex || bytesToHex;
+          global.hexToBytes = global.hexToBytes || hexToBytes;
+          global.utf8StrToBytes = global.utf8StrToBytes || utf8StrToBytes;
+          global.bytesToUtf8Str = global.bytesToUtf8Str || bytesToUtf8Str;
+          global.latin1StrToBytes = global.latin1StrToBytes || latin1StrToBytes;
+          global.bytesToLatin1Str = global.bytesToLatin1Str || bytesToLatin1Str;
+
           if (typeof global.TextEncoder === 'undefined') {
             global.TextEncoder = function() {};
             global.TextEncoder.prototype.encode = function(str) {

@@ -216,7 +216,7 @@ internal fun KizakuBoxedDetails(
             contentDescription = null,
             contentScale = ContentScale.Crop,
             alpha = 0.45f,
-            modifier = Modifier.fillMaxSize().blur(70.dp)
+            modifier = Modifier.fillMaxSize().blur(32.dp)
         )
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(tint.copy(alpha = 0.35f), tint.copy(alpha = 0.85f)))))
         LazyColumn(

@@ -144,6 +144,8 @@ class DetailsViewModel @Inject constructor(
     private var studioCatalogJob: Job? = null
     private var lastOnlyOriginProvider: Boolean = false
     private var autoPlayedInCurrentSearch: Boolean = false
+    private var lastSessionLinksPushAtMs: Long = 0L
+    private var lastSessionLinksCount: Int = 0
 
     init {
         observeAppCustomize()
@@ -581,6 +583,8 @@ class DetailsViewModel @Inject constructor(
 
                     if (shouldAutoPlayNow) {
                         autoPlayedInCurrentSearch = true
+                        lastSessionLinksPushAtMs = android.os.SystemClock.elapsedRealtime()
+                        lastSessionLinksCount = update.allStreams.size
                         val orderedByPriority = applySourcePriorityOrder(
                             streams = update.allStreams,
                             priorityOrder = playbackPrefs.sourcePriorityOrder
@@ -606,11 +610,19 @@ class DetailsViewModel @Inject constructor(
                         )
                         _uiState.update { it.copy(autoPlayEvent = it.autoPlayEvent + 1) }
                     } else if (autoPlayedInCurrentSearch && update.allStreams.isNotEmpty()) {
-                        playbackSessionManager.updateSession { current ->
-                            if (current.details.id == details.id && current.selectedEpisode?.id == targetEpisode?.id) {
-                                current.copy(links = links)
-                            } else {
-                                current
+                        // Throttle live session list pushes during active video playback so 200-1000+
+                        // provider searches never trigger constant PlayerScreen recompositions.
+                        val nowElapsed = android.os.SystemClock.elapsedRealtime()
+                        val grewSignificantly = (update.allStreams.size - lastSessionLinksCount) >= 10
+                        if (update.isComplete || grewSignificantly || (nowElapsed - lastSessionLinksPushAtMs) >= 1_500L) {
+                            lastSessionLinksPushAtMs = nowElapsed
+                            lastSessionLinksCount = update.allStreams.size
+                            playbackSessionManager.updateSession { current ->
+                                if (current.details.id == details.id && current.selectedEpisode?.id == targetEpisode?.id) {
+                                    current.copy(links = links)
+                                } else {
+                                    current
+                                }
                             }
                         }
                     }

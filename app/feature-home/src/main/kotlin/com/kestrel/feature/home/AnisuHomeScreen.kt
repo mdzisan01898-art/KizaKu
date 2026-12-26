@@ -254,7 +254,10 @@ fun AnisuHomeScreen(
                 }
             }
             val extraRows = remaining.filterNot { row ->
-                row.id.lowercase() in disabledIds || row.title.lowercase() in disabledTitles
+                val isBuiltInRow = row.providerId.equals("builtin", ignoreCase = true) ||
+                    row.providerId.equals("built-in", ignoreCase = true) ||
+                    row.providerId.equals("built_in", ignoreCase = true)
+                isBuiltInRow && (row.id.lowercase() in disabledIds || row.title.lowercase() in disabledTitles)
             }
             (prioritized + extraRows).distinctBy { "${it.providerId}_${it.id}" }
         }

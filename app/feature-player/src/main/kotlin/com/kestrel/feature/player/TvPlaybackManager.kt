@@ -36,6 +36,7 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import com.kestrel.core.designsystem.TvDisplayPerformanceController
+import com.kestrel.core.network.VideoInterceptorRegistry
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.StreamSource
 import com.kestrel.domain.model.TvAutoFrameRateMode
@@ -472,7 +473,7 @@ class TvPlaybackManager(
                 !(isSignedCloud && (k.equals("referer", ignoreCase = true) || k.equals("origin", ignoreCase = true)))
         }
 
-        dataSourceFactory.updateRequestConfig(userAgent, requestHeaders)
+        dataSourceFactory.updateRequestConfig(userAgent, requestHeaders, source.id, source.url)
         serverManager.recordPlaybackStart(source)
 
         val mediaItemBuilder = MediaItem.Builder()
@@ -721,19 +722,31 @@ class TvPlaybackManager(
     ) : DataSource.Factory {
         private data class RequestConfig(
             val userAgent: String,
-            val headers: Map<String, String>
+            val headers: Map<String, String>,
+            val sourceId: String? = null,
+            val sourceUrl: String? = null
         )
 
         @Volatile
         private var config: RequestConfig = RequestConfig(defaultUserAgent, emptyMap())
 
-        fun updateRequestConfig(userAgent: String, headers: Map<String, String>) {
-            config = RequestConfig(userAgent, headers.toMap())
+        fun updateRequestConfig(
+            userAgent: String,
+            headers: Map<String, String>,
+            sourceId: String? = null,
+            sourceUrl: String? = null
+        ) {
+            config = RequestConfig(userAgent, headers.toMap(), sourceId, sourceUrl)
         }
 
         override fun createDataSource(): DataSource {
             val snapshot = config
-            val httpFactory = OkHttpDataSource.Factory(okHttpClient)
+            val effectiveClient = VideoInterceptorRegistry.clientFor(
+                baseClient = okHttpClient,
+                sourceId = snapshot.sourceId,
+                url = snapshot.sourceUrl
+            )
+            val httpFactory = OkHttpDataSource.Factory(effectiveClient)
                 .setUserAgent(snapshot.userAgent)
                 .setDefaultRequestProperties(snapshot.headers)
             return DefaultDataSource.Factory(appContext, httpFactory).createDataSource()

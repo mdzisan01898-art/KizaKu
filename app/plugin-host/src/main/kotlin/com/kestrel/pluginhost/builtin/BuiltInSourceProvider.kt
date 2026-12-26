@@ -88,6 +88,9 @@ class BuiltInSourceProvider @Inject constructor(
         onSubtitle: (SubtitleTrack) -> Unit
     ): Result<ResolvedLinks> = runCatching {
         val uri = Uri.parse(data)
+        if (!uri.isHierarchical) {
+            return@runCatching ResolvedLinks(emptyList(), emptyList())
+        }
         val kind = uri.getQueryParameter("kind").orEmpty().lowercase()
         val title = uri.getQueryParameter("title").orEmpty().trim()
         val year = uri.getQueryParameter("year")?.toIntOrNull()

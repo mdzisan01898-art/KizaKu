@@ -53,14 +53,14 @@ import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -369,128 +369,17 @@ internal fun ServerSelectionSheet(
                             )
                         }
 
-                        DropdownMenu(
-                            expanded = providerMenuExpanded,
-                            onDismissRequest = { providerMenuExpanded = false },
-                            modifier = Modifier
-                                .fillMaxWidth(0.90f)
-                                .heightIn(max = 320.dp)
-                                .background(Color(0xFF15151C))
-                        ) {
-                            DropdownMenuItem(
-                                text = {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            if (selectedProviderId == null) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.Check,
-                                                    contentDescription = null,
-                                                    tint = TextPrimary,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            } else {
-                                                Spacer(modifier = Modifier.size(16.dp))
-                                            }
-                                            Text(
-                                                text = "All Providers",
-                                                color = TextPrimary,
-                                                fontSize = 14.sp,
-                                                fontWeight = if (selectedProviderId == null) FontWeight.SemiBold else FontWeight.Normal
-                                            )
-                                        }
-                                        Text(
-                                            text = "${streams.size}",
-                                            color = TextSecondary,
-                                            fontSize = 12.sp
-                                        )
-                                    }
-                                },
-                                onClick = {
+                        if (providerMenuExpanded) {
+                            ProviderPickerDialog(
+                                providerPool = providerPool,
+                                totalStreamCount = streams.size,
+                                selectedProviderId = selectedProviderId,
+                                onSelect = { chosenId ->
                                     providerMenuExpanded = false
-                                    onSelectProvider(null)
-                                }
+                                    onSelectProvider(chosenId)
+                                },
+                                onDismiss = { providerMenuExpanded = false }
                             )
-
-                            providerPool.forEach { provider ->
-                                val isChosen = selectedProviderId == provider.providerId
-                                DropdownMenuItem(
-                                    text = {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Column(
-                                                modifier = Modifier.weight(1f),
-                                                verticalArrangement = Arrangement.spacedBy(1.dp)
-                                            ) {
-                                                Row(
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    if (isChosen) {
-                                                        Icon(
-                                                            imageVector = Icons.Outlined.Check,
-                                                            contentDescription = null,
-                                                            tint = TextPrimary,
-                                                            modifier = Modifier.size(16.dp)
-                                                        )
-                                                    } else {
-                                                        Spacer(modifier = Modifier.size(16.dp))
-                                                    }
-                                                    Text(
-                                                        text = provider.providerName,
-                                                        color = TextPrimary,
-                                                        fontSize = 14.sp,
-                                                        fontWeight = if (isChosen) FontWeight.SemiBold else FontWeight.Normal,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                }
-                                                if (!provider.isFetching && !provider.errorMessage.isNullOrBlank() && provider.streams.isEmpty()) {
-                                                    Text(
-                                                        text = provider.errorMessage!!.lineSequence().firstOrNull().orEmpty(),
-                                                        color = ErrorRed.copy(alpha = 0.85f),
-                                                        fontSize = 10.5.sp,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.padding(start = 24.dp)
-                                                    )
-                                                }
-                                            }
-                                            when {
-                                                provider.isFetching -> CircularProgressIndicator(
-                                                    modifier = Modifier.size(14.dp),
-                                                    strokeWidth = 1.8.dp,
-                                                    color = IndigoAccent
-                                                )
-                                                !provider.errorMessage.isNullOrBlank() && provider.streams.isEmpty() -> Text(
-                                                    text = "Error",
-                                                    color = ErrorRed,
-                                                    fontSize = 11.5.sp
-                                                )
-                                                else -> Text(
-                                                    text = "${provider.streams.size}",
-                                                    color = if (provider.streams.isNotEmpty()) SeedGreen else TextMuted,
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.Medium
-                                                )
-                                            }
-                                        }
-                                    },
-                                    onClick = {
-                                        providerMenuExpanded = false
-                                        onSelectProvider(provider.providerId)
-                                    }
-                                )
-                            }
                         }
                     }
                 }
@@ -931,7 +820,7 @@ internal fun ServerSelectionSheet(
             } else {
                 itemsIndexed(
                     items = uniqueVisibleStreams,
-                    key = { _, s -> s.id.ifBlank { "${s.providerId}|${s.url}|${s.extractorName}" } },
+                    key = { idx, s -> "$idx:${s.id.ifBlank { "${s.providerId}|${s.url}|${s.extractorName}" }}" },
                     contentType = { _, _ -> "release_card" }
                 ) { _, source ->
                     val isSelected = selectedStreamId == source.id
@@ -1491,5 +1380,312 @@ internal fun formatRelativeReleaseDate(iso: String?): String? {
         else -> DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US)
             .withZone(ZoneId.systemDefault())
             .format(instant)
+    }
+}
+
+private enum class ProviderPickerFilter(val label: String) {
+    ALL("All"),
+    FOUND("Found"),
+    LOADING("Loading"),
+    ERRORS("Errors")
+}
+
+@Composable
+private fun ProviderPickerDialog(
+    providerPool: List<ProviderServerProgress>,
+    totalStreamCount: Int,
+    selectedProviderId: String?,
+    onSelect: (String?) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var searchQuery by remember { mutableStateOf("") }
+    var activeFilter by remember { mutableStateOf(ProviderPickerFilter.ALL) }
+
+    val counts = remember(providerPool) {
+        var found = 0
+        var loading = 0
+        var errors = 0
+        for (p in providerPool) {
+            when {
+                p.streams.isNotEmpty() -> found++
+                p.isFetching -> loading++
+                !p.errorMessage.isNullOrBlank() -> errors++
+            }
+        }
+        Triple(found, loading, errors)
+    }
+
+    val filteredProviders = remember(providerPool, searchQuery, activeFilter) {
+        val q = searchQuery.trim().lowercase(Locale.US)
+        providerPool.filter { p ->
+            val matchesFilter = when (activeFilter) {
+                ProviderPickerFilter.ALL -> true
+                ProviderPickerFilter.FOUND -> p.streams.isNotEmpty()
+                ProviderPickerFilter.LOADING -> p.isFetching
+                ProviderPickerFilter.ERRORS -> !p.isFetching && !p.errorMessage.isNullOrBlank() && p.streams.isEmpty()
+            }
+            val matchesQuery = q.isEmpty() ||
+                p.providerName.lowercase(Locale.US).contains(q) ||
+                p.providerId.lowercase(Locale.US).contains(q) ||
+                p.repoType.name.lowercase(Locale.US).contains(q)
+            matchesFilter && matchesQuery
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .heightIn(max = 520.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color(0xFF12121A))
+                .border(1.dp, BorderSubtle, RoundedCornerShape(18.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Select Provider (${providerPool.size})",
+                    color = TextPrimary,
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Icon(
+                    imageVector = Icons.Outlined.Close,
+                    contentDescription = "Close",
+                    tint = TextSecondary,
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onDismiss)
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(InputBg)
+                    .border(1.dp, BorderSubtle, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Search,
+                    contentDescription = null,
+                    tint = TextMuted,
+                    modifier = Modifier.size(16.dp)
+                )
+                Box(modifier = Modifier.weight(1f)) {
+                    if (searchQuery.isEmpty()) {
+                        Text(
+                            text = "Search ${providerPool.size} providers...",
+                            color = TextMuted,
+                            fontSize = 13.sp
+                        )
+                    }
+                    BasicTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = TextPrimary, fontSize = 13.sp),
+                        cursorBrush = SolidColor(IndigoAccent),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (searchQuery.isNotEmpty()) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = "Clear",
+                        tint = TextMuted,
+                        modifier = Modifier
+                            .size(16.dp)
+                            .clickable { searchQuery = "" }
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ProviderPickerFilter.entries.forEach { f ->
+                    val badgeCount = when (f) {
+                        ProviderPickerFilter.ALL -> providerPool.size
+                        ProviderPickerFilter.FOUND -> counts.first
+                        ProviderPickerFilter.LOADING -> counts.second
+                        ProviderPickerFilter.ERRORS -> counts.third
+                    }
+                    val active = activeFilter == f
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (active) IndigoPillBg else CardBg)
+                            .border(1.dp, if (active) IndigoAccent else BorderSubtle, CircleShape)
+                            .clickable { activeFilter = f }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = "${f.label} ($badgeCount)",
+                            color = if (active) IndigoPillText else TextSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                    }
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (activeFilter == ProviderPickerFilter.ALL && searchQuery.isBlank()) {
+                    item(key = "__all_providers__", contentType = "provider_row") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selectedProviderId == null) CardSelectedBg else Color.Transparent)
+                                .clickable { onSelect(null) }
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (selectedProviderId == null) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Check,
+                                        contentDescription = null,
+                                        tint = TextPrimary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                } else {
+                                    Spacer(modifier = Modifier.size(16.dp))
+                                }
+                                Text(
+                                    text = "All Providers",
+                                    color = TextPrimary,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = if (selectedProviderId == null) FontWeight.SemiBold else FontWeight.Normal
+                                )
+                            }
+                            Text(
+                                text = "$totalStreamCount",
+                                color = TextSecondary,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
+
+                if (filteredProviders.isEmpty()) {
+                    item(key = "__no_match__", contentType = "empty") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "No matching providers",
+                                color = TextMuted,
+                                fontSize = 12.5.sp
+                            )
+                        }
+                    }
+                } else {
+                    itemsIndexed(
+                        items = filteredProviders,
+                        key = { idx, p -> "$idx:${p.providerId}" },
+                        contentType = { _, _ -> "provider_row" }
+                    ) { _, provider ->
+                        val isChosen = selectedProviderId == provider.providerId
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isChosen) CardSelectedBg else Color.Transparent)
+                                .clickable { onSelect(provider.providerId) }
+                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(1.dp)
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (isChosen) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Check,
+                                            contentDescription = null,
+                                            tint = TextPrimary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    } else {
+                                        Spacer(modifier = Modifier.size(16.dp))
+                                    }
+                                    Text(
+                                        text = provider.providerName,
+                                        color = TextPrimary,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = if (isChosen) FontWeight.SemiBold else FontWeight.Normal,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (!provider.isFetching && !provider.errorMessage.isNullOrBlank() && provider.streams.isEmpty()) {
+                                    Text(
+                                        text = provider.errorMessage!!.lineSequence().firstOrNull().orEmpty(),
+                                        color = ErrorRed.copy(alpha = 0.85f),
+                                        fontSize = 10.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(start = 24.dp)
+                                    )
+                                }
+                            }
+                            when {
+                                provider.isFetching -> CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 1.8.dp,
+                                    color = IndigoAccent
+                                )
+                                !provider.errorMessage.isNullOrBlank() && provider.streams.isEmpty() -> Text(
+                                    text = "Error",
+                                    color = ErrorRed,
+                                    fontSize = 11.5.sp
+                                )
+                                else -> Text(
+                                    text = "${provider.streams.size}",
+                                    color = if (provider.streams.isNotEmpty()) SeedGreen else TextMuted,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
