@@ -1349,7 +1349,7 @@ class MetaAddonHub @Inject constructor(
             posterUrl = if (keepOwn && !base.posterUrl.isNullOrBlank()) base.posterUrl else (poster ?: base.posterUrl),
             backdropUrl = if (keepOwn && !base.backdropUrl.isNullOrBlank()) base.backdropUrl else (backdrop ?: base.backdropUrl),
             logoUrl = logo ?: base.logoUrl,
-            year = if (keepOwn && base.year != null) base.year else (year ?: base.year),
+            year = if (base.year != null) base.year else year,
             durationMinutes = if (keepOwn && base.durationMinutes != null) base.durationMinutes else (runtime ?: base.durationMinutes),
             rating = rating ?: base.rating,
             contentRating = cert ?: base.contentRating,

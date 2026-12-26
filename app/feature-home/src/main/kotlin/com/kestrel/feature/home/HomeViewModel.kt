@@ -971,7 +971,7 @@ class HomeViewModel @Inject constructor(
                     it.copy(
                         isLoadingMore = false,
                         currentCatalogPage = if (addedAny) nextPage else current.currentCatalogPage,
-                        hasMoreCatalogPages = addedAny && nextPage < 15 && finalMerged.size < MAX_TOTAL_CACHED_ROWS,
+                        hasMoreCatalogPages = addedAny && nextPage < 50 && finalMerged.size < MAX_TOTAL_CACHED_ROWS,
                         rows = finalMerged
                     )
                 }
@@ -1283,8 +1283,8 @@ class HomeViewModel @Inject constructor(
         const val MAX_SNAPSHOT_ITEMS_PER_ROW = 20
         const val MAX_CACHED_ROWS_SINGLE_PROVIDER = 60
         const val MAX_TOTAL_CACHED_ROWS = 120
-        const val MAX_ITEMS_PER_ROW = 48
-        const val MAX_ITEMS_PER_ROW_PAGINATED = 96
+        const val MAX_ITEMS_PER_ROW = 120
+        const val MAX_ITEMS_PER_ROW_PAGINATED = 500
     }
 
     private fun capCatalogRows(

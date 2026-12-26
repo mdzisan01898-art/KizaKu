@@ -169,7 +169,16 @@ class DetailsViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             catalogRepository.loadDetails(providerId, mediaUrl)
-                .onSuccess { details ->
+                .onSuccess { rawDetails ->
+                    val inferredYear = rawDetails.year ?: Regex("""\((\d{4})\)|\b((?:19|20)\d{2})\b""")
+                        .find(rawDetails.title)
+                        ?.let { m -> (m.groupValues[1].ifBlank { m.groupValues[2] }).toIntOrNull() }
+                        ?.takeIf { it in 1900..2100 }
+                    val details = if (rawDetails.year == null && inferredYear != null) {
+                        rawDetails.copy(year = inferredYear)
+                    } else {
+                        rawDetails
+                    }
                     val firstSeason = details.episodes.mapNotNull { it.season }.minOrNull()
                     _uiState.update {
                         it.copy(

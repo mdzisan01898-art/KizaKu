@@ -51,6 +51,7 @@ import androidx.compose.material.icons.outlined.StayCurrentPortrait
 import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
@@ -105,6 +106,7 @@ fun KizakuUnifiedPlayerHud(
     hudStyle: KizakuLandscapePlayerStyle,
     session: PlaybackSession,
     isPlaying: Boolean,
+    isBuffering: Boolean = false,
     positionMs: Long,
     durationMs: Long,
     playbackSpeed: Float,
@@ -240,12 +242,20 @@ fun KizakuUnifiedPlayerHud(
                         .clickable(onClick = onTogglePlayPause),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                        contentDescription = "Play/Pause",
-                        tint = colors.onAccent,
-                        modifier = Modifier.size(34.dp)
-                    )
+                    if (isBuffering) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(30.dp),
+                            strokeWidth = 3.dp,
+                            color = colors.onAccent
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                            contentDescription = "Play/Pause",
+                            tint = colors.onAccent,
+                            modifier = Modifier.size(34.dp)
+                        )
+                    }
                 }
                 HudCircleButton(Icons.Outlined.Forward10, "Forward 15s", { onSeekByMs(15_000L) }, sizeDp = 46)
                 if (hudStyle == KizakuLandscapePlayerStyle.CAPSULE_DOCK_PRO && hasNextEpisode) {

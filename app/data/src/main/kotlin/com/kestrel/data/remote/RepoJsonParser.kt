@@ -150,7 +150,7 @@ class RepoJsonParser @Inject constructor(
                 if (isSeanimeMarketplaceArray(objects, resolvedUrl)) {
                     return RepoType.SEANIME
                 }
-                if ("display_name" in firstObj && "value" in firstObj) {
+                if (objects.any { "display_name" in it && "value" in it }) {
                     return RepoType.VEGA
                 }
                 if (objects.any { obj ->
@@ -170,6 +170,16 @@ class RepoJsonParser @Inject constructor(
         }
 
         val obj: JsonObject = root.jsonObject
+        val wrappedVegaArray = (obj["providers"] as? JsonArray)
+            ?: (obj["manifest"] as? JsonArray)
+            ?: (obj["plugins"] as? JsonArray)
+        if (wrappedVegaArray != null && wrappedVegaArray.any { el ->
+                val item = el as? JsonObject
+                item != null && "display_name" in item && "value" in item
+            }
+        ) {
+            return RepoType.VEGA
+        }
         return when {
             // Zangetsu index.json
             "sources" in obj && obj["sources"] is JsonArray -> RepoType.ZANGETSU
@@ -321,13 +331,23 @@ class RepoJsonParser @Inject constructor(
                 ParsedRepoPayload.Stremio(repo = repo, addonPlugin = addon)
             }
 
-            RepoType.VEGA -> parseVegaPayload(
-                repoId = repoId,
-                rawInputUrl = rawInputUrl,
-                resolvedUrl = resolvedUrl,
-                array = root.jsonArray,
-                nowEpochMs = nowEpochMs
-            )
+            RepoType.VEGA -> {
+                val vegaArray = when (root) {
+                    is JsonArray -> root
+                    is JsonObject -> (root["providers"] as? JsonArray)
+                        ?: (root["manifest"] as? JsonArray)
+                        ?: (root["plugins"] as? JsonArray)
+                        ?: JsonArray(emptyList())
+                    else -> JsonArray(emptyList())
+                }
+                parseVegaPayload(
+                    repoId = repoId,
+                    rawInputUrl = rawInputUrl,
+                    resolvedUrl = resolvedUrl,
+                    array = vegaArray,
+                    nowEpochMs = nowEpochMs
+                )
+            }
 
             RepoType.ZANGETSU -> parseZangetsuPayload(
                 repoId = repoId,

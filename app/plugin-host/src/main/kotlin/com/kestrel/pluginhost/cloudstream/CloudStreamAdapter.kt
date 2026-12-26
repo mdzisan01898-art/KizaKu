@@ -164,7 +164,7 @@ class CloudStreamAdapter(
 
     companion object {
         private const val MAX_SECTIONS_PER_HOME_BATCH = 24
-        private const val MAX_ITEMS_PER_CATALOG_ROW = 50
+        private const val MAX_ITEMS_PER_CATALOG_ROW = 100
         private const val MAX_ROWS_PER_PROVIDER_CALL = 48
         private const val CATALOG_SOFT_BUDGET_MS = 34_000L
     }

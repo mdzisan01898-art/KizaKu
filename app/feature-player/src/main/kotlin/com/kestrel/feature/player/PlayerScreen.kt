@@ -883,9 +883,15 @@ fun PlayerScreen(
                     urlLower.contains("pixeldrain.") ||
                     urlLower.contains("x-amz-signature=")
                 val safeHeaders = rawHeaders.filterKeys { k ->
+                    val lk = k.lowercase()
+                    val v = rawHeaders[k].orEmpty().trim()
+                    val isInvalidRefOrOrigin = (lk == "referer" || lk == "origin") &&
+                        !v.startsWith("http://", ignoreCase = true) &&
+                        !v.startsWith("https://", ignoreCase = true)
                     !k.equals("user-agent", true) &&
                         !k.equals("connection", true) &&
                         !k.equals("keep-alive", true) &&
+                        !isInvalidRefOrOrigin &&
                         !((isSignedCloud || formatFallbackMode == 3) && (k.equals("referer", true) || k.equals("origin", true)))
                 }
                 val dsFactory = OkHttpDataSource.Factory(sharedPlayerHttpClient)
@@ -1972,6 +1978,8 @@ fun PlayerScreen(
             }
         }
 
+        var adaptiveDrawerOpen by remember { mutableStateOf(false) }
+
         if (useStylePlayer) {
             val audioOptions = remember(currentTracks) { extractTracks(currentTracks, C.TRACK_TYPE_AUDIO) }
             val subtitleOptions = remember(currentTracks) { extractTracks(currentTracks, C.TRACK_TYPE_TEXT) }
@@ -2107,6 +2115,7 @@ fun PlayerScreen(
                 },
                 onInteract = { interactionNonce++ },
                 onOrientationChanged = { styleLandscape = it },
+                onOverlayOpenChanged = { adaptiveDrawerOpen = it },
                 audioTracks = audioNames,
                 subtitleTracks = subtitleNames,
                 onlineSubtitleContent = {
@@ -2143,7 +2152,7 @@ fun PlayerScreen(
 
             // Watch Party and AI Dub are not part of the new landscape HUDs, so keep them reachable.
             if (isLandscapeLayout && controlsVisible && !isControlsLocked &&
-                sheetMode == PlayerSheetMode.NONE && !showWatchPartyDrawer
+                sheetMode == PlayerSheetMode.NONE && !showWatchPartyDrawer && !adaptiveDrawerOpen
             ) {
                 Row(
                     modifier = Modifier
@@ -2259,7 +2268,9 @@ fun PlayerScreen(
         }
 
         // Center buffering spinner (also visible before first frame even when controls show, avoiding confusing black 00:00 screen)
-        if (isBuffering && playerError == null && !showTvLoadingOverlay && (!controlsVisible || isControlsLocked || !hasReachedReadyForSource)) {
+        if (isBuffering && playerError == null && !showTvLoadingOverlay && !adaptiveDrawerOpen &&
+            (!controlsVisible || isControlsLocked || !hasReachedReadyForSource || !firstFrameRenderedForSource)
+        ) {
             val activeBufferingPack = if (!isTvLayout) plugState.activeBufferingUiPack else null
             if (activeBufferingPack != null) {
                 PlugAnimatedBufferingOverlay(
@@ -5008,11 +5019,40 @@ private fun DrawerSelectableCard(
 }
 
 private fun uniqueTrackLabels(options: List<TrackOption>): List<String> {
+    val richLabels = options.map { option ->
+        val langPart = option.subLabel?.takeIf { it.isNotBlank() }?.let { raw ->
+            if (raw.startsWith("track", ignoreCase = true) && ':' in raw) {
+                val code = raw.substringAfter(':').trim()
+                if (code.isNotBlank() && !code.equals("und", ignoreCase = true)) {
+                    val display = Locale.forLanguageTag(code).getDisplayLanguage(Locale.ENGLISH)
+                        .takeIf { it.isNotBlank() } ?: code.uppercase(Locale.US)
+                    "$display ($code)"
+                } else {
+                    null
+                }
+            } else {
+                raw
+            }
+        }
+        buildList {
+            add(option.label)
+            if (!langPart.isNullOrBlank()) {
+                val langNameOnly = langPart.substringBefore(" (").trim()
+                if (langNameOnly.isNotBlank() && !option.label.contains(langNameOnly, ignoreCase = true)) {
+                    add(langPart)
+                }
+            }
+            option.channelTag?.takeIf { it.isNotBlank() }?.let { add(it) }
+        }.joinToString(" • ")
+    }
     val seen = mutableSetOf<String>()
-    return options.map { option ->
-        var label = option.label
+    return richLabels.map { base ->
+        var label = base
         var n = 2
-        while (!seen.add(label)) label = "${option.label} (${n++})"
+        while (!seen.add(label)) {
+            label = "$base ($n)"
+            n++
+        }
         label
     }
 }

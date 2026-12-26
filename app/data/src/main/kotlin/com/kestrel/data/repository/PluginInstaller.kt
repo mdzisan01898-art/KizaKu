@@ -349,21 +349,37 @@ class PluginInstaller @Inject constructor(
             urlResolver.rewriteGitHostUrl(raw).removeSuffix("/")
         }
 
-        val postsJs = fetchModuleWithMirrors("$distBaseUrl/posts.js", required = true)
-            ?: error("Missing posts.js for Vega provider ${plugin.displayName}")
-        val metaJs = fetchModuleWithMirrors("$distBaseUrl/meta.js", required = true)
+        val baseCandidates = buildList {
+            add(distBaseUrl)
+            if ("/dist/" in distBaseUrl) {
+                add(distBaseUrl.replace("/dist/", "/"))
+            }
+        }.distinct()
+
+        var postsJs: String? = null
+        var chosenBase = distBaseUrl
+        for (base in baseCandidates) {
+            val found = fetchModuleWithMirrors("$base/posts.js", required = false)
+            if (!found.isNullOrBlank()) {
+                postsJs = found
+                chosenBase = base
+                break
+            }
+        }
+        val requiredPostsJs = postsJs ?: error("Missing posts.js for Vega provider ${plugin.displayName}")
+        val metaJs = fetchModuleWithMirrors("$chosenBase/meta.js", required = true)
             ?: error("Missing meta.js for Vega provider ${plugin.displayName}")
-        val streamJs = fetchModuleWithMirrors("$distBaseUrl/stream.js", required = true)
+        val streamJs = fetchModuleWithMirrors("$chosenBase/stream.js", required = true)
             ?: error("Missing stream.js for Vega provider ${plugin.displayName}")
-        val catalogJs = fetchModuleWithMirrors("$distBaseUrl/catalog.js", required = false).orEmpty()
-        val episodesJs = fetchModuleWithMirrors("$distBaseUrl/episodes.js", required = false).orEmpty()
+        val catalogJs = fetchModuleWithMirrors("$chosenBase/catalog.js", required = false).orEmpty()
+        val episodesJs = fetchModuleWithMirrors("$chosenBase/episodes.js", required = false).orEmpty()
 
         val bundle = JSONObject()
             .put("value", plugin.internalName)
             .put("displayName", plugin.displayName)
-            .put("distBaseUrl", distBaseUrl)
+            .put("distBaseUrl", chosenBase)
             .put("catalogJs", catalogJs)
-            .put("postsJs", postsJs)
+            .put("postsJs", requiredPostsJs)
             .put("metaJs", metaJs)
             .put("episodesJs", episodesJs)
             .put("streamJs", streamJs)

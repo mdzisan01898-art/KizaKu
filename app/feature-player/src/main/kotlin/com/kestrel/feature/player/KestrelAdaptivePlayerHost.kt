@@ -100,6 +100,7 @@ fun KestrelAdaptivePlayerHost(
     audioTracks: List<String> = emptyList(),
     subtitleTracks: List<String> = emptyList(),
     onOrientationChanged: (Boolean) -> Unit = {},
+    onOverlayOpenChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -114,6 +115,9 @@ fun KestrelAdaptivePlayerHost(
 
     LaunchedEffect(isLandscapeMode) {
         onOrientationChanged(isLandscapeMode)
+    }
+    LaunchedEffect(activeDrawer, showColorShadersDrawer) {
+        onOverlayOpenChanged(activeDrawer != KizakuPlayerDrawerKind.NONE || showColorShadersDrawer)
     }
 
     DisposableEffect(activity, isLandscapeMode) {
@@ -208,6 +212,7 @@ fun KestrelAdaptivePlayerHost(
                                 hudStyle = uiStyle.landscapePlayerStyle,
                                 session = session,
                                 isPlaying = isPlaying,
+                                isBuffering = isBuffering,
                                 positionMs = positionMs,
                                 durationMs = durationMs,
                                 playbackSpeed = playbackSpeed,

@@ -44,8 +44,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -179,7 +181,7 @@ fun AnisuHomeScreen(
     dynamicBackgroundEnabled: Boolean = settings.dynamicPosterBackground,
     onOpenMenu: (() -> Unit)? = null
 ) {
-    var expandedCategoryRow by remember { mutableStateOf<CatalogRow?>(null) }
+    var expandedCategoryRowKey by remember { mutableStateOf<String?>(null) }
 
     val heroSlice = remember(heroItems) { heroItems.take(8) }
     var activeHeroMedia by remember(heroSlice) { mutableStateOf(heroSlice.firstOrNull()) }
@@ -212,11 +214,20 @@ fun AnisuHomeScreen(
             enabled = effectiveDynamicBg
         )
 
+        val expandedCategoryRow = remember(expandedCategoryRowKey, catalogRows) {
+            expandedCategoryRowKey?.let { key ->
+                catalogRows.firstOrNull { "${it.providerId}_${it.id}" == key }
+                    ?: catalogRows.firstOrNull { key.endsWith("::${it.title.lowercase()}") && it.providerId == key.substringBefore("::") }
+            }
+        }
         if (expandedCategoryRow != null) {
             AnisuCategoryGridScreen(
-                row = expandedCategoryRow!!,
+                row = expandedCategoryRow,
                 settings = settings,
-                onBack = { expandedCategoryRow = null },
+                isLoadingMore = isLoadingMore,
+                hasMorePages = hasMorePages || expandedCategoryRow.hasNextPage,
+                onLoadMore = onLoadMore,
+                onBack = { expandedCategoryRowKey = null },
                 onOpenDetails = onOpenDetails
             )
             return@Box
@@ -704,7 +715,7 @@ fun AnisuHomeScreen(
                         row = row,
                         atelierState = atelier,
                         posterWidthDp = posterWidthDp,
-                        onSeeAll = { expandedCategoryRow = row },
+                        onSeeAll = { expandedCategoryRowKey = "${row.providerId}_${row.id}" },
                         onOpenDetails = onOpenDetails
                     )
                 }
@@ -1749,9 +1760,30 @@ fun AnisuPosterCard(
 fun AnisuCategoryGridScreen(
     row: CatalogRow,
     settings: AnisuUiRedesignSettings,
+    isLoadingMore: Boolean = false,
+    hasMorePages: Boolean = false,
+    onLoadMore: () -> Unit = {},
     onBack: () -> Unit,
     onOpenDetails: (MediaSummary) -> Unit
 ) {
+    val gridState = rememberLazyGridState()
+    val colors = KestrelTheme.colors
+
+    LaunchedEffect(gridState, row.items.size, hasMorePages, isLoadingMore) {
+        snapshotFlow {
+            val info = gridState.layoutInfo
+            val total = info.totalItemsCount
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            total > 0 && lastVisible >= (total - 6).coerceAtLeast(0)
+        }
+            .distinctUntilChanged()
+            .collect { nearEnd ->
+                if (nearEnd && hasMorePages && !isLoadingMore) {
+                    onLoadMore()
+                }
+            }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         val gridCols = when {
             settings.posterSizeScale >= 1.25f -> 2
@@ -1760,6 +1792,7 @@ fun AnisuCategoryGridScreen(
         }
         WithoutPlatformOverscroll {
             LazyVerticalGrid(
+                state = gridState,
                 columns = GridCells.Fixed(gridCols),
                 contentPadding = PaddingValues(
                     top = 96.dp,
@@ -1781,6 +1814,44 @@ fun AnisuCategoryGridScreen(
                         item = item,
                         onClick = { onOpenDetails(item) }
                     )
+                }
+
+                if (isLoadingMore || hasMorePages) {
+                    item(
+                        key = "category_grid_load_more",
+                        span = { GridItemSpan(maxLineSpan) }
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 18.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isLoadingMore) {
+                                KestrelMovingLineIndicator(
+                                    modifier = Modifier.width(72.dp),
+                                    active = true,
+                                    height = 3.5.dp
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (colors.isLightTheme) colors.surfaceLow else Color.White.copy(alpha = 0.08f))
+                                        .border(1.dp, if (colors.isLightTheme) colors.borderSubtle else Color.White.copy(alpha = 0.16f), CircleShape)
+                                        .clickable(onClick = onLoadMore)
+                                        .padding(horizontal = 18.dp, vertical = 9.dp)
+                                ) {
+                                    Text(
+                                        text = "Load More Titles",
+                                        color = colors.textPrimary,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
