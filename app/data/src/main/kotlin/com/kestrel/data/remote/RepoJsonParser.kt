@@ -197,6 +197,11 @@ class RepoJsonParser @Inject constructor(
             // Stremio addon manifest
             ("resources" in obj || "catalogs" in obj) && "id" in obj -> RepoType.STREMIO
             resolvedUrl.endsWith("/manifest.json", ignoreCase = true) && "id" in obj -> RepoType.STREMIO
+            // Helpful error if an Aniyomi/Mihon/Yuzono repo.json descriptor reaches this parser directly
+            "index_v2" in obj || ((obj["meta"] as? JsonObject)?.containsKey("signingKeyFingerprint") == true) ->
+                throw IllegalArgumentException(
+                    "This is an Aniyomi/Mihon v2 repository (repo.json). Add it under Settings → Extensions → Manga & Novel Repositories (or use its index.min.json URL)."
+                )
             else -> throw IllegalArgumentException("Unrecognized repository manifest format")
         }
     }

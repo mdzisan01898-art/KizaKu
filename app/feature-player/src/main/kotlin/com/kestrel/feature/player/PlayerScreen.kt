@@ -405,13 +405,13 @@ fun PlayerScreen(
     var activeCustomCueText by remember(session.selectedSource.id, session.selectedEpisode?.id) {
         mutableStateOf<String?>(null)
     }
-    var hasReachedReadyForSource by remember(session.selectedSource.id, session.selectedEpisode?.id) {
+    var hasReachedReadyForSource by remember(session.selectedSource.id, session.selectedSource.url, session.selectedEpisode?.id) {
         mutableStateOf(false)
     }
-    var hasCustomAudioOverride by remember(session.selectedSource.id, session.selectedEpisode?.id) {
+    var hasCustomAudioOverride by remember(session.selectedSource.id, session.selectedSource.url, session.selectedEpisode?.id) {
         mutableStateOf(false)
     }
-    var hasCustomVideoOverride by remember(session.selectedSource.id, session.selectedEpisode?.id) {
+    var hasCustomVideoOverride by remember(session.selectedSource.id, session.selectedSource.url, session.selectedEpisode?.id) {
         mutableStateOf(false)
     }
     var tvVideoMaxHeightCap by remember(session.selectedSource.id, session.selectedEpisode?.id) {
@@ -577,13 +577,13 @@ fun PlayerScreen(
         }
     }
 
-    var decoderCompatMode by remember(session.selectedSource.id) { mutableStateOf(DecoderCompatMode.STANDARD) }
+    var decoderCompatMode by remember(session.selectedSource.id, session.selectedSource.url) { mutableStateOf(DecoderCompatMode.STANDARD) }
     // 0 = AUTO, 1 = FORCE_HLS, 2 = FORCE_PROGRESSIVE, 3 = FORCE_HLS_NO_REFERER
     // (auto-recovers when disguised/non-standard streams or mismatched Referer/Origin break parsing)
-    var formatFallbackMode by remember(session.selectedSource.id) { mutableIntStateOf(0) }
-    var firstFormatError by remember(session.selectedSource.id) { mutableStateOf<String?>(null) }
-    var phoneStallRetried by remember(session.selectedSource.id) { mutableStateOf(false) }
-    var firstFrameRenderedForSource by remember(session.selectedSource.id, decoderCompatMode, formatFallbackMode, retryCounter) { mutableStateOf(false) }
+    var formatFallbackMode by remember(session.selectedSource.id, session.selectedSource.url) { mutableIntStateOf(0) }
+    var firstFormatError by remember(session.selectedSource.id, session.selectedSource.url) { mutableStateOf<String?>(null) }
+    var phoneStallRetried by remember(session.selectedSource.id, session.selectedSource.url) { mutableStateOf(false) }
+    var firstFrameRenderedForSource by remember(session.selectedSource.id, session.selectedSource.url, decoderCompatMode, formatFallbackMode, retryCounter) { mutableStateOf(false) }
     val latestIsBuffering by rememberUpdatedState(isBuffering)
     val latestPlayerError by rememberUpdatedState(playerError)
     val latestIsHorizontalSeeking by rememberUpdatedState(isHorizontalSeeking)
@@ -629,8 +629,8 @@ fun PlayerScreen(
         val http1Builder = viewModel.okHttpClient.newBuilder()
             .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
             .retryOnConnectionFailure(true)
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(45, TimeUnit.SECONDS)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
         http1Builder.interceptors().removeAll {
             it === KestrelGlobalInterceptors.cloudflareBypass || it === DisguisedHlsMediaInterceptor
@@ -651,6 +651,7 @@ fun PlayerScreen(
                 try {
                     chain.proceed(req)
                 } catch (io: java.io.IOException) {
+                    if (chain.call().isCanceled()) throw io
                     val msg = io.message.orEmpty().lowercase()
                     val retryable = io is java.io.EOFException ||
                         io is java.net.ProtocolException ||
@@ -659,13 +660,21 @@ fun PlayerScreen(
                         "connection reset" in msg ||
                         "broken pipe" in msg
                     if (!retryable) throw io
-                    val retryReq = req.newBuilder().header("Connection", "close").build()
-                    http1Client.newCall(retryReq).execute()
+                    val retryReq = req.newBuilder()
+                        .removeHeader("Accept-Encoding")
+                        .header("Connection", "close")
+                        .build()
+                    val retryCall = http1Client.newCall(retryReq)
+                    if (chain.call().isCanceled()) {
+                        retryCall.cancel()
+                        throw io
+                    }
+                    retryCall.execute()
                 }
             }
             .retryOnConnectionFailure(true)
             .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(45, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
             .build()
     }
@@ -768,6 +777,7 @@ fun PlayerScreen(
     LaunchedEffect(
         exoPlayer,
         session.selectedSource.id,
+        session.selectedSource.url,
         session.selectedEpisode?.id,
         disableExternalSubtitles,
         decoderCompatMode,
@@ -775,13 +785,19 @@ fun PlayerScreen(
         retryCounter
     ) {
         val src = session.selectedSource
-        val currentSourceKey = "${src.id}|${session.selectedEpisode?.id.orEmpty()}"
+        val currentSourceKey = "${src.id}|${src.url}|${session.selectedEpisode?.id.orEmpty()}"
         val isSameSourceReload = lastLoadedSourceKeyRef[0] == currentSourceKey
         val livePosBeforeReload = exoPlayer.currentPosition.coerceAtLeast(0L)
         val effectiveResumePos = if (isSameSourceReload && livePosBeforeReload > 1_000L) {
             livePosBeforeReload
         } else {
             session.resumePositionMs
+        }
+        if (!isSameSourceReload && lastLoadedSourceKeyRef[0].isNotEmpty()) {
+            // Stop previous stream cleanly so stale HTTP loaders never compete with the new server.
+            runCatching { exoPlayer.stop() }
+            durationMs = 0L
+            positionMs = effectiveResumePos
         }
         lastLoadedSourceKeyRef[0] = currentSourceKey
         val hasVideoInterceptor = VideoInterceptorRegistry.hasInterceptor(src.id, src.url)
@@ -861,11 +877,12 @@ fun PlayerScreen(
                     val isInvalidRefOrOrigin = (lk == "referer" || lk == "origin") &&
                         !v.startsWith("http://", ignoreCase = true) &&
                         !v.startsWith("https://", ignoreCase = true)
-                    !k.equals("user-agent", true) &&
-                        !k.equals("connection", true) &&
-                        !k.equals("keep-alive", true) &&
+                    lk !in setOf(
+                        "user-agent", "connection", "keep-alive", "host",
+                        "content-length", "transfer-encoding", "range", "accept-encoding"
+                    ) &&
                         !isInvalidRefOrOrigin &&
-                        !((isSignedCloud || effectiveFallbackMode == 3) && (k.equals("referer", true) || k.equals("origin", true)))
+                        !((isSignedCloud || effectiveFallbackMode == 3) && (lk == "referer" || lk == "origin"))
                 }
                 val sourceHttpClient = VideoInterceptorRegistry.clientFor(sharedPlayerHttpClient, src.id, src.url)
                 val dsFactory = OkHttpDataSource.Factory(sourceHttpClient)
@@ -1048,7 +1065,7 @@ fun PlayerScreen(
             override fun onTracksChanged(tracks: Tracks) {
                 currentTracks = tracks
                 val cust = latestPlayerCust
-                val sourceKey = "${latestSession.selectedSource.id}|${latestSession.selectedEpisode?.id.orEmpty()}"
+                val sourceKey = "${latestSession.selectedSource.id}|${latestSession.selectedSource.url}|${latestSession.selectedEpisode?.id.orEmpty()}"
                 if (tvPlaybackManager != null) {
                     tvPlaybackManager.ensureAudioTrackSelected(tracks)
                 } else {
@@ -1142,7 +1159,7 @@ fun PlayerScreen(
                         }
                     }
 
-                    if (tracks.groups.isNotEmpty()) {
+                    if (tracks.groups.any { it.type == C.TRACK_TYPE_VIDEO || it.type == C.TRACK_TYPE_AUDIO }) {
                         appliedAutoTrackKey = sourceKey
                     }
                     if (paramsChanged) {
@@ -1176,15 +1193,24 @@ fun PlayerScreen(
             override fun onPlayerError(error: PlaybackException) {
                 Log.e("KestrelPlayer", "PlaybackException: ${error.errorCodeName} -> ${formatPlaybackError(error)}", error)
                 val curSession = latestSession
+                val httpStatusCode = generateSequence<Throwable>(error) { it.cause }
+                    .take(6)
+                    .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+                    .firstOrNull()
+                    ?.responseCode
+                val isTransientHttpBlip = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS &&
+                    httpStatusCode in setOf(429, 500, 502, 503, 504)
                 val isTransientNetworkDrop = error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
                     error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
                     error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED ||
                     error.errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE ||
-                    error.errorCode == PlaybackException.ERROR_CODE_TIMEOUT
+                    error.errorCode == PlaybackException.ERROR_CODE_TIMEOUT ||
+                    error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW ||
+                    isTransientHttpBlip
                 if (latestHasReachedReady && isTransientNetworkDrop && midStreamReconnects < 2) {
                     midStreamReconnects++
                     val resumeAt = exoPlayer.currentPosition.coerceAtLeast(0L)
-                    Log.w("KestrelPlayer", "Transient mid-stream drop (#$midStreamReconnects); reconnecting at ${resumeAt}ms")
+                    Log.w("KestrelPlayer", "Transient mid-stream drop (#$midStreamReconnects, http=$httpStatusCode); reconnecting at ${resumeAt}ms")
                     playerError = null
                     isBuffering = true
                     exoPlayer.seekTo(resumeAt)
@@ -1387,8 +1413,9 @@ fun PlayerScreen(
             var phoneLastSourceId = ""
             while (true) {
                 val curSrc = latestSession.selectedSource
-                if (curSrc.id != phoneLastSourceId) {
-                    phoneLastSourceId = curSrc.id
+                val curSrcKey = "${curSrc.id}|${curSrc.url}"
+                if (curSrcKey != phoneLastSourceId) {
+                    phoneLastSourceId = curSrcKey
                     phoneBufferingStartMs = 0L
                     phoneLastObservedPosMs = -1L
                 }
@@ -1405,7 +1432,8 @@ fun PlayerScreen(
                     positionMs = livePos
                 }
                 // Phone stall watchdog: prevents infinite black-screen spinning on dead/hung servers
-                if (latestIsBuffering && latestPlayerError == null && exoPlayer.playWhenReady &&
+                val actuallyBuffering = exoPlayer.playbackState == Player.STATE_BUFFERING && latestIsBuffering
+                if (actuallyBuffering && latestPlayerError == null && exoPlayer.playWhenReady &&
                     !latestIsHorizontalSeeking && latestSheetMode == PlayerSheetMode.NONE &&
                     !KestrelDecoderCompat.isLocalSource(curSrc.url)
                 ) {
@@ -1415,11 +1443,12 @@ fun PlayerScreen(
                         phoneBufferingStartMs = nowMs
                     } else if (phoneBufferingStartMs == 0L) {
                         phoneBufferingStartMs = nowMs
-                    } else if (nowMs - phoneBufferingStartMs >= 18_000L) {
+                    } else if (nowMs - phoneBufferingStartMs >= 22_000L) {
                         phoneBufferingStartMs = nowMs
                         val resumeAt = if (latestHasReachedReady) livePos else 0L
                         val isHls = inferStreamMime(curSrc) == MimeTypes.APPLICATION_M3U8
-                        if (!latestHasReachedReady && !phoneStallRetried && isHls && latestFormatFallbackMode == 0) {
+                        val hasCustomInterceptor = VideoInterceptorRegistry.hasInterceptor(curSrc.id, curSrc.url)
+                        if (!latestHasReachedReady && !phoneStallRetried && isHls && !hasCustomInterceptor && latestFormatFallbackMode == 0) {
                             phoneStallRetried = true
                             DisguisedHlsMediaInterceptor.clearHostCache()
                             formatFallbackMode = 3
@@ -1541,7 +1570,7 @@ fun PlayerScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(Color(0xFF14171C))
             .onPreviewKeyEvent { ev ->
                 if (!isTvLayout) return@onPreviewKeyEvent false
                 if (ev.type == KeyEventType.KeyUp && ev.key == Key.Back) {
@@ -2120,34 +2149,32 @@ fun PlayerScreen(
                 audioTracks = audioNames,
                 subtitleTracks = subtitleNames,
                 onlineSubtitleContent = {
-                    Box(modifier = Modifier.fillMaxWidth().height(420.dp)) {
-                        InPlayerSubtitleAndTranslatorDrawer(
-                            okHttpClient = viewModel.okHttpClient,
-                            session = session,
-                            activeCues = customSubtitleCues,
-                            activeCustomLabel = customSubtitleLabel,
-                            onOnlineCuesLoaded = { label, cues ->
-                                customSubtitleCues = cues
-                                customSubtitleLabel = label
-                                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                                    .buildUpon()
-                                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                                    .build()
-                            },
-                            onTranslatedCuesReady = { label, cues ->
-                                customSubtitleCues = cues
-                                customSubtitleLabel = label
-                                exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                                    .buildUpon()
-                                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                                    .build()
-                            },
-                            onClearCustomCues = {
-                                customSubtitleCues = emptyList()
-                                customSubtitleLabel = null
-                            }
-                        )
-                    }
+                    InPlayerSubtitleAndTranslatorDrawer(
+                        okHttpClient = viewModel.okHttpClient,
+                        session = session,
+                        activeCues = customSubtitleCues,
+                        activeCustomLabel = customSubtitleLabel,
+                        onOnlineCuesLoaded = { label, cues ->
+                            customSubtitleCues = cues
+                            customSubtitleLabel = label
+                            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                .buildUpon()
+                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                                .build()
+                        },
+                        onTranslatedCuesReady = { label, cues ->
+                            customSubtitleCues = cues
+                            customSubtitleLabel = label
+                            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                .buildUpon()
+                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                                .build()
+                        },
+                        onClearCustomCues = {
+                            customSubtitleCues = emptyList()
+                            customSubtitleLabel = null
+                        }
+                    )
                 }
             )
 

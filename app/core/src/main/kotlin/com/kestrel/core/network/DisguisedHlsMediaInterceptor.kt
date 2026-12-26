@@ -138,7 +138,8 @@ object DisguisedHlsMediaInterceptor : Interceptor {
 
         // Adaptive CDN header self-healing on 403 / 401 / 400 (Gotaku, MegaCloud, HydraX, etc.)
         if (canProbeHeaders && response.code in listOf(403, 401, 400) &&
-            !isExplicitCfChallenge && !isJsonApi && !isHtmlTurnstileChallenge
+            !isExplicitCfChallenge && !isJsonApi && !isHtmlTurnstileChallenge &&
+            !chain.call().isCanceled()
         ) {
             val fallbacks = listOf(
                 HeaderStrategy.NO_ORIGIN,
@@ -249,6 +250,9 @@ object DisguisedHlsMediaInterceptor : Interceptor {
                 val builder = response.newBuilder()
                     .removeHeader("Content-Encoding")
                     .header("Content-Type", "application/vnd.apple.mpegurl; charset=utf-8")
+                if (extM3uOffset > 0) {
+                    builder.removeHeader("Content-Range")
+                }
                 if (adjustedLen >= 0L) {
                     builder.header("Content-Length", adjustedLen.toString())
                 } else {
@@ -290,6 +294,9 @@ object DisguisedHlsMediaInterceptor : Interceptor {
                 val builder = response.newBuilder()
                     .removeHeader("Content-Encoding")
                     .header("Content-Type", "video/mp2t")
+                if (tsOffset > 0) {
+                    builder.removeHeader("Content-Range")
+                }
                 if (adjustedLen >= 0L) {
                     builder.header("Content-Length", adjustedLen.toString())
                 } else {

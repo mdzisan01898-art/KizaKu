@@ -150,7 +150,7 @@ fun KestrelPortraitPlayerUi(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .background(Color.Black)
+                .background(Color(0xFF1A1E24))
                 .pointerInput(Unit) {
                     detectTapGestures(onTap = { onToggleControls() })
                 }
@@ -178,10 +178,10 @@ fun KestrelPortraitPlayerUi(
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                0f to Color(0xA6000000),
-                                0.35f to Color(0x14000000),
-                                0.68f to Color(0x1C000000),
-                                1f to Color(0xCC000000)
+                                0f to Color(0x6C282D35),
+                                0.35f to Color(0x1420242A),
+                                0.68f to Color(0x1C20242A),
+                                1f to Color(0x82262B33)
                             )
                         )
                         .padding(horizontal = 12.dp, vertical = 10.dp)
@@ -734,8 +734,8 @@ private fun PortraitVideoOrbButton(
         modifier = Modifier
             .size(sizeDp.dp)
             .clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.56f))
-            .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+            .background(Color(0xFF3A3F47).copy(alpha = 0.64f))
+            .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
             .kestrelButtonSpring(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {

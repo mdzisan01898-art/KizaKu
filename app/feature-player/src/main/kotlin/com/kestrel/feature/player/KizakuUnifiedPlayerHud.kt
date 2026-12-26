@@ -12,6 +12,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -152,9 +154,9 @@ fun KizakuUnifiedPlayerHud(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color.Black.copy(alpha = 0.65f),
-                            Color.Black.copy(alpha = 0.12f),
-                            Color.Black.copy(alpha = 0.78f)
+                            Color(0xFF282D35).copy(alpha = 0.56f),
+                            Color(0xFF1F2329).copy(alpha = 0.14f),
+                            Color(0xFF262B33).copy(alpha = 0.64f)
                         )
                     )
                 )
@@ -372,8 +374,9 @@ fun KizakuSeparateAudioSheet(
             .fillMaxHeight()
             .width(360.dp)
             .clip(RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp))
-            .background(colors.canvas.copy(alpha = 0.96f))
-            .border(1.dp, colors.borderStrong, RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp))
+            .background(Color(0xFF252930).copy(alpha = 0.94f))
+            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp))
+            .navigationBarsPadding()
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -426,8 +429,10 @@ fun KizakuSeparateSubtitlesSheet(
             .fillMaxHeight()
             .width(400.dp)
             .clip(RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp))
-            .background(colors.canvas.copy(alpha = 0.96f))
-            .border(1.dp, colors.borderStrong, RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp))
+            .background(Color(0xFF252930).copy(alpha = 0.94f))
+            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp))
+            .navigationBarsPadding()
+            .imePadding()
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -471,11 +476,23 @@ fun KizakuSeparateSubtitlesSheet(
         }
 
         if (subTab == "Online") {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                item { onlineContent() }
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                item(key = "online_subtitle_drawer") { onlineContent() }
             }
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 itemsIndexed(listOf("Off / None") + sourceSubtitles, key = { idx, track -> "$idx:$track" }) { _, track ->
                     val active = track == selectedSubtitle
                     Row(
@@ -516,8 +533,9 @@ fun KizakuPosteredEpisodesSheet(
             .fillMaxHeight()
             .width(420.dp)
             .clip(RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp))
-            .background(colors.canvas.copy(alpha = 0.96f))
-            .border(1.dp, colors.borderStrong, RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp))
+            .background(Color(0xFF252930).copy(alpha = 0.94f))
+            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp))
+            .navigationBarsPadding()
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -599,8 +617,9 @@ fun KizakuSourcesFilterSheet(
             .fillMaxHeight()
             .width(400.dp)
             .clip(RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp))
-            .background(colors.canvas.copy(alpha = 0.96f))
-            .border(1.dp, colors.borderStrong, RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp))
+            .background(Color(0xFF252930).copy(alpha = 0.94f))
+            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp))
+            .navigationBarsPadding()
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -671,8 +690,8 @@ private fun HudCircleButton(
         modifier = Modifier
             .size(sizeDp.dp)
             .clip(CircleShape)
-            .background(if (highlight) colors.accentDim else Color.Black.copy(alpha = 0.56f))
-            .border(1.dp, if (highlight) colors.accentBorder else Color.White.copy(alpha = 0.2f), CircleShape)
+            .background(if (highlight) colors.accentDim else Color(0xFF3A3F47).copy(alpha = 0.64f))
+            .border(1.dp, if (highlight) colors.accentBorder else Color.White.copy(alpha = 0.24f), CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -702,8 +721,8 @@ private fun HudDockMenuPill(
     Row(
         modifier = Modifier
             .clip(CircleShape)
-            .background(colors.surfaceLow.copy(alpha = 0.88f))
-            .border(1.dp, colors.borderStrong.copy(alpha = 0.7f), CircleShape)
+            .background(Color(0xFF31363E).copy(alpha = 0.80f))
+            .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,

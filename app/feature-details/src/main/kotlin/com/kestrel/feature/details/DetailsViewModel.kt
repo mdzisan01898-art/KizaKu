@@ -425,17 +425,36 @@ class DetailsViewModel @Inject constructor(
             return
         }
 
-        val onlyOrigin = forceOriginOnly ?: false
+        val hasAnyMultiProviderEnabled = settings.searchAllInstalled ||
+            settings.searchEveryNuvio ||
+            settings.searchEveryStremio ||
+            settings.searchEveryCloudStream ||
+            settings.searchEveryVega ||
+            settings.searchEveryZangetsu ||
+            settings.searchEverySkyStream ||
+            settings.searchEveryHikari ||
+            settings.selectedNuvioIds.isNotEmpty() ||
+            settings.selectedStremioIds.isNotEmpty() ||
+            settings.selectedCloudStreamIds.isNotEmpty() ||
+            settings.selectedVegaIds.isNotEmpty() ||
+            settings.selectedZangetsuIds.isNotEmpty() ||
+            settings.selectedSkyStreamIds.isNotEmpty() ||
+            settings.selectedHikariIds.isNotEmpty()
+
+        val onlyOrigin = forceOriginOnly ?: !hasAnyMultiProviderEnabled
         lastOnlyOriginProvider = onlyOrigin
         autoPlayedInCurrentSearch = false
 
         val episodeChanged = _uiState.value.resolvingEpisode?.id != targetEpisode?.id
         val effectiveQueryOptions = when {
             overrideQueryOptions != null -> overrideQueryOptions
-            episodeChanged -> ServerQueryOptions()
+            episodeChanged -> ServerQueryOptions(
+                searchAcrossProviders = hasAnyMultiProviderEnabled,
+                targetProviderId = if (hasAnyMultiProviderEnabled) null else details.providerId
+            )
             !forceShowSheet -> _uiState.value.serverQueryOptions.copy(
-                searchAcrossProviders = true,
-                targetProviderId = null
+                searchAcrossProviders = hasAnyMultiProviderEnabled,
+                targetProviderId = if (hasAnyMultiProviderEnabled) null else details.providerId
             )
             else -> _uiState.value.serverQueryOptions
         }
@@ -740,7 +759,15 @@ class DetailsViewModel @Inject constructor(
         transform: (ServerQueryOptions) -> ServerQueryOptions,
         triggerSearch: Boolean = true
     ) {
-        val nextOpts = transform(_uiState.value.serverQueryOptions)
+        val details = _uiState.value.details
+        val rawNext = transform(_uiState.value.serverQueryOptions)
+        val nextOpts = if (!rawNext.searchAcrossProviders && rawNext.targetProviderId.isNullOrBlank() && details != null) {
+            rawNext.copy(targetProviderId = details.providerId)
+        } else {
+            rawNext
+        }
+        val effectiveOnlyOrigin = !nextOpts.searchAcrossProviders
+        lastOnlyOriginProvider = effectiveOnlyOrigin
         _uiState.update {
             it.copy(
                 serverQueryOptions = nextOpts,
@@ -750,7 +777,7 @@ class DetailsViewModel @Inject constructor(
         if (triggerSearch) {
             resolveForPlay(
                 episode = _uiState.value.resolvingEpisode,
-                forceOriginOnly = lastOnlyOriginProvider,
+                forceOriginOnly = effectiveOnlyOrigin,
                 forceShowSheet = true,
                 overrideQueryOptions = nextOpts
             )

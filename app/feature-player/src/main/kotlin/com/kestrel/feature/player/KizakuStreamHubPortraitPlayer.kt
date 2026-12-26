@@ -183,7 +183,7 @@ fun KizakuStreamHubPortraitPlayer(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(16f / 9f)
-                    .background(Color.Black)
+                    .background(Color(0xFF1A1E24))
             ) {
                 videoSurface()
 
@@ -218,7 +218,7 @@ fun KizakuStreamHubPortraitPlayer(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.62f))
+                        .background(Color(0xFF282D35).copy(alpha = 0.66f))
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)

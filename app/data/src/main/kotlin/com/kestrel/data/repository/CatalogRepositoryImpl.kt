@@ -651,7 +651,7 @@ class CatalogRepositoryImpl @Inject constructor(
                         RepoType.HIKARI -> settings.searchEveryHikari ||
                             provider.providerId in settings.selectedHikariIds ||
                             provider.pluginId in settings.selectedHikariIds
-                        RepoType.ANYMEX, RepoType.ECHO, RepoType.SEANIME, RepoType.HOME_SERVER -> true
+                        RepoType.ANYMEX, RepoType.ECHO, RepoType.SEANIME, RepoType.HOME_SERVER -> false
                         RepoType.LEGADO -> false
                     }
                 }

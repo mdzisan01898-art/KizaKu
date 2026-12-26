@@ -82,6 +82,7 @@ import com.kestrel.domain.model.AppReleaseInfo
 import com.kestrel.domain.model.AppUpdateDownloadState
 import com.kestrel.domain.model.KestrelPlugState
 import com.kestrel.domain.model.ProfilesState
+import com.kestrel.domain.model.ProviderSettingsUiTarget
 import com.kestrel.domain.model.UiLayoutMode
 import com.kestrel.domain.model.UserProfile
 import com.kestrel.domain.repository.AppUpdateRepository
@@ -113,8 +114,10 @@ import com.kestrel.feature.player.iptv.IptvViewModel
 import com.kestrel.feature.player.iptv.TvIptvScreen
 import com.kestrel.feature.search.SearchScreen
 import com.kestrel.feature.settings.InAppUpdateDialog
+import com.kestrel.feature.settings.NuvioSettingsDialog
 import com.kestrel.feature.settings.SettingsDestination
 import com.kestrel.feature.settings.SettingsScreen
+import com.kestrel.feature.settings.StremioSettingsDialog
 import com.kestrel.feature.settings.StudioEqualizerHostPage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -990,8 +993,41 @@ fun KestrelAppShell(
                     homeViewModel.chooseProvider(providerId)
                     showProviderSheet = false
                 },
+                onOpenProviderSettings = { provider ->
+                    showProviderSheet = false
+                    homeViewModel.openProviderSettings(provider)
+                },
                 onDismiss = { showProviderSheet = false }
             )
+        }
+
+        val providerSettingsTarget by homeViewModel.activeProviderSettingsTarget.collectAsStateWithLifecycle()
+        val isSavingProviderSettings by homeViewModel.isSavingProviderSettings.collectAsStateWithLifecycle()
+        val providerSettingsError by homeViewModel.providerSettingsError.collectAsStateWithLifecycle()
+        when (val target = providerSettingsTarget) {
+            is ProviderSettingsUiTarget.NuvioConfig -> {
+                NuvioSettingsDialog(
+                    target = target,
+                    isSaving = isSavingProviderSettings,
+                    errorMessage = providerSettingsError,
+                    onDismiss = homeViewModel::dismissProviderSettings,
+                    onSave = { values, headers ->
+                        homeViewModel.saveNuvioProviderSettings(target.pluginId, values, headers)
+                    }
+                )
+            }
+            is ProviderSettingsUiTarget.StremioConfig -> {
+                StremioSettingsDialog(
+                    target = target,
+                    isSaving = isSavingProviderSettings,
+                    errorMessage = providerSettingsError,
+                    onDismiss = homeViewModel::dismissProviderSettings,
+                    onSave = { manifestUrl, configValues, headers ->
+                        homeViewModel.saveStremioProviderSettings(target.pluginId, manifestUrl, configValues, headers)
+                    }
+                )
+            }
+            else -> Unit
         }
 
         if (showProfileDialog) {

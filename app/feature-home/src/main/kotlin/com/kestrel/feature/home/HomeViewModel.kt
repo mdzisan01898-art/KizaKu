@@ -13,6 +13,7 @@ import com.kestrel.domain.model.CatalogRow
 import com.kestrel.domain.model.MediaDetails
 import com.kestrel.domain.model.MediaSummary
 import com.kestrel.domain.model.MediaType
+import com.kestrel.domain.model.ProviderSettingsUiTarget
 import com.kestrel.domain.model.RepoType
 import com.kestrel.domain.model.StreamingServiceFilter
 import com.kestrel.domain.repository.CatalogRepository
@@ -58,7 +59,8 @@ data class ProviderOption(
     val language: String = "en",
     val authors: List<String> = emptyList(),
     val supportedTypes: Set<MediaType> = emptySet(),
-    val isAnimeSource: Boolean = false
+    val isAnimeSource: Boolean = false,
+    val hasSettings: Boolean = false
 )
 
 @Immutable
@@ -120,6 +122,15 @@ class HomeViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
+
+    private val _activeProviderSettingsTarget = MutableStateFlow<ProviderSettingsUiTarget?>(null)
+    val activeProviderSettingsTarget: StateFlow<ProviderSettingsUiTarget?> = _activeProviderSettingsTarget.asStateFlow()
+
+    private val _isSavingProviderSettings = MutableStateFlow(false)
+    val isSavingProviderSettings: StateFlow<Boolean> = _isSavingProviderSettings.asStateFlow()
+
+    private val _providerSettingsError = MutableStateFlow<String?>(null)
+    val providerSettingsError: StateFlow<String?> = _providerSettingsError.asStateFlow()
 
     private var fetchJob: Job? = null
     private var fetchGeneration: Long = 0L
@@ -216,8 +227,9 @@ class HomeViewModel @Inject constructor(
             combine(
                 catalogRepository.activeProviders,
                 installedPluginMetaFlow,
+                extensionRepository.configurablePluginIds,
                 pluginSyncDone
-            ) { list, pluginById, syncDone ->
+            ) { list, pluginById, configurableIds, syncDone ->
                 list.mapNotNull { provider ->
                     runCatching {
                         if (!provider.hasCatalog) return@runCatching null
@@ -229,6 +241,8 @@ class HomeViewModel @Inject constructor(
                             providerName.contains("anime", ignoreCase = true) ||
                             (meta?.tvTypes?.any { it.contains("anime", ignoreCase = true) } == true)
                         val isUniversalScraper = provider.providerId.startsWith("uscraper_")
+                        val canConfigure = provider.pluginId.isNotBlank() &&
+                            (provider.pluginId in configurableIds || provider.repoType == RepoType.STREMIO)
                         ProviderOption(
                             providerId = provider.providerId,
                             pluginId = provider.pluginId,
@@ -238,7 +252,8 @@ class HomeViewModel @Inject constructor(
                             language = provider.language.ifBlank { meta?.language ?: "en" },
                             authors = if (isUniversalScraper) listOf("Web Scraper") else meta?.authors.orEmpty(),
                             supportedTypes = supportedTypes,
-                            isAnimeSource = animeFlag
+                            isAnimeSource = animeFlag,
+                            hasSettings = canConfigure
                         )
                     }.getOrNull()
                 }.distinctBy { it.providerId } to syncDone
@@ -339,6 +354,73 @@ class HomeViewModel @Inject constructor(
                     if (lastLoadedProviderIds.isNotEmpty()) {
                         refreshCatalogs()
                     }
+                }
+        }
+    }
+
+    fun openProviderSettings(provider: ProviderOption) {
+        val pluginId = provider.pluginId.ifBlank { return }
+        _providerSettingsError.value = null
+        viewModelScope.launch {
+            extensionRepository.openOrLoadSettings(pluginId)
+                .onSuccess { target ->
+                    when (target) {
+                        is ProviderSettingsUiTarget.NativeCloudStreamOpened -> Unit
+                        is ProviderSettingsUiTarget.NuvioConfig,
+                        is ProviderSettingsUiTarget.StremioConfig -> {
+                            _activeProviderSettingsTarget.value = target
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    _providerSettingsError.value = err.message ?: "Settings not available for ${provider.name}"
+                }
+        }
+    }
+
+    fun dismissProviderSettings() {
+        _activeProviderSettingsTarget.value = null
+        _isSavingProviderSettings.value = false
+        _providerSettingsError.value = null
+    }
+
+    fun saveNuvioProviderSettings(
+        pluginId: String,
+        values: Map<String, String>,
+        customHeaders: Map<String, String>
+    ) {
+        viewModelScope.launch {
+            _isSavingProviderSettings.value = true
+            _providerSettingsError.value = null
+            extensionRepository.saveNuvioSettings(pluginId, values, customHeaders)
+                .onSuccess {
+                    _isSavingProviderSettings.value = false
+                    _activeProviderSettingsTarget.value = null
+                }
+                .onFailure { err ->
+                    _isSavingProviderSettings.value = false
+                    _providerSettingsError.value = err.message ?: "Failed to save settings"
+                }
+        }
+    }
+
+    fun saveStremioProviderSettings(
+        pluginId: String,
+        manifestUrl: String,
+        configValues: Map<String, String>,
+        customHeaders: Map<String, String>
+    ) {
+        viewModelScope.launch {
+            _isSavingProviderSettings.value = true
+            _providerSettingsError.value = null
+            extensionRepository.saveStremioSettings(pluginId, manifestUrl, configValues, customHeaders)
+                .onSuccess {
+                    _isSavingProviderSettings.value = false
+                    _activeProviderSettingsTarget.value = null
+                }
+                .onFailure { err ->
+                    _isSavingProviderSettings.value = false
+                    _providerSettingsError.value = err.message ?: "Failed to save settings"
                 }
         }
     }

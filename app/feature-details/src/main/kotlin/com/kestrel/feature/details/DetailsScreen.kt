@@ -1210,14 +1210,19 @@ fun DetailsScreen(
                     onDismiss = viewModel::dismissDownloadPicker,
                     isMovie = d.episodes.isEmpty(),
                     sourceNameHint = d.providerId.takeIf { it.isNotBlank() },
-                    onStartDownloads = { episodesToQueue, source, qualityLabel, subtitleLang, _, _ ->
+                    onStartDownloads = { episodesToQueue, source, qualityLabel, subtitleLang, _, _, audioLabel ->
                         val chosen = source ?: return@KizakuDownloadFlowSheet
+                        val combinedLanguage = when {
+                            subtitleLang.equals("None", ignoreCase = true) || subtitleLang.isBlank() -> audioLabel
+                            subtitleLang.contains("all", ignoreCase = true) -> "$audioLabel • All Subs"
+                            else -> "$audioLabel • $subtitleLang Sub"
+                        }
                         val targets = episodesToQueue.ifEmpty { listOfNotNull(state.downloadTargetEpisode) }
                         if (targets.isEmpty()) {
                             viewModel.startHighSpeedDownload(
                                 source = chosen,
                                 qualityLabel = qualityLabel,
-                                languageLabel = subtitleLang,
+                                languageLabel = combinedLanguage,
                                 overrideEpisode = state.downloadTargetEpisode
                             )
                         } else {
@@ -1225,7 +1230,7 @@ fun DetailsScreen(
                                 viewModel.startHighSpeedDownload(
                                     source = chosen,
                                     qualityLabel = qualityLabel,
-                                    languageLabel = subtitleLang,
+                                    languageLabel = combinedLanguage,
                                     overrideEpisode = ep
                                 )
                             }

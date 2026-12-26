@@ -140,10 +140,11 @@ object KestrelFastPlaybackHelper {
             srcLower.contains("pixeldrain.") ||
             srcLower.contains("x-amz-signature=")
         val requestHeaders = rawHeaders.filterKeys { k ->
-            !k.equals("user-agent", ignoreCase = true) &&
-                !k.equals("connection", ignoreCase = true) &&
-                !k.equals("keep-alive", ignoreCase = true) &&
-                !(isSignedCloud && (k.equals("referer", ignoreCase = true) || k.equals("origin", ignoreCase = true)))
+            val lk = k.lowercase()
+            lk !in setOf(
+                "user-agent", "connection", "keep-alive", "host",
+                "content-length", "transfer-encoding", "range", "accept-encoding"
+            ) && !(isSignedCloud && (lk == "referer" || lk == "origin"))
         }
 
         return OkHttpDataSource.Factory(playerClient)

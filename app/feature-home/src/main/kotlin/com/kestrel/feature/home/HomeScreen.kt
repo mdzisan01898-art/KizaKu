@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -40,6 +42,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Info
@@ -1016,9 +1019,9 @@ fun ProviderSelectorSheet(
     providers: List<ProviderOption>,
     selectedProviderId: String?,
     onSelectProvider: (String?) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onOpenProviderSettings: ((ProviderOption) -> Unit)? = null
 ) {
-    val colors = KestrelTheme.colors
     var query by remember { mutableStateOf("") }
     var selectedFamily by remember { mutableStateOf<RepoType?>(null) }
 
@@ -1028,88 +1031,129 @@ fun ProviderSelectorSheet(
     val filtered = remember(providers, query, selectedFamily) {
         val q = query.trim().lowercase(Locale.US)
         providers.filter { p ->
+            val typeLabel = providerEcosystemLabel(p.repoType).lowercase(Locale.US)
             (selectedFamily == null || p.repoType == selectedFamily) &&
-                (q.isEmpty() || p.name.lowercase(Locale.US).contains(q))
+                (q.isEmpty() ||
+                    p.name.lowercase(Locale.US).contains(q) ||
+                    typeLabel.contains(q) ||
+                    p.language.lowercase(Locale.US).contains(q))
         }.distinctBy { it.providerId }
     }
 
+    val sheetBg = Color(0xFF17161C)
+    val cardSelectedBg = Color(0xFF2B2438)
+    val pillAccent = Color(0xFFA78BFA)
+    val pillIdle = Color(0xFF25242B)
+    val searchBg = Color(0xFF222128)
+    val textPrimary = Color(0xFFF4F3F8)
+    val textSecondary = Color(0xFFA2A0AE)
+
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 24.dp)
-                .heightIn(max = 620.dp)
-                .clip(RoundedCornerShape(26.dp))
-                .background(colors.surfaceLow)
-                .border(1.dp, colors.borderSubtle, RoundedCornerShape(26.dp))
-                .padding(18.dp)
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.56f))
+                .clickable(onClick = onDismiss)
         ) {
             Column(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .heightIn(min = 300.dp, max = 640.dp)
+                    .imePadding()
+                    .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                    .background(sheetBg)
+                    .clickable(enabled = false) {}
+                    .navigationBarsPadding()
+                    .padding(horizontal = 18.dp)
+                    .padding(top = 12.dp, bottom = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // Drag Handle (MangaFire-style accent pill)
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(40.dp)
+                            .height(4.dp)
+                            .clip(CircleShape)
+                            .background(pillAccent.copy(alpha = 0.85f))
+                    )
+                }
+
+                // Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "Select Provider",
-                            color = colors.textPrimary,
-                            fontSize = 19.sp,
+                            text = "Watch from",
+                            color = textPrimary,
+                            fontSize = 21.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "${providers.size} active catalog providers",
-                            color = colors.textSecondary,
-                            fontSize = 12.sp
+                            text = "${providers.size} stream sources installed",
+                            color = textSecondary,
+                            fontSize = 12.5.sp
                         )
                     }
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(if (selectedProviderId == null) colors.accent else colors.surface)
+                            .background(if (selectedProviderId == null) pillAccent else pillIdle)
                             .clickable { onSelectProvider(null) }
                             .padding(horizontal = 14.dp, vertical = 7.dp)
                     ) {
                         Text(
-                            text = "All Providers",
-                            color = if (selectedProviderId == null) colors.onAccent else colors.textPrimary,
+                            text = "All Sources",
+                            color = if (selectedProviderId == null) Color(0xFF140F20) else textPrimary,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
 
+                // Search input
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
                     singleLine = true,
-                    placeholder = { Text("Search providers...", color = colors.textMuted) },
-                    leadingIcon = { Icon(Icons.Outlined.Search, null, tint = colors.textSecondary) },
+                    placeholder = {
+                        Text("Search ${providers.size} sources", color = textSecondary, fontSize = 14.sp)
+                    },
+                    leadingIcon = { Icon(Icons.Outlined.Search, null, tint = textSecondary) },
                     trailingIcon = {
                         if (query.isNotEmpty()) {
                             IconButton(onClick = { query = "" }) {
-                                Icon(Icons.Outlined.Close, "Clear", tint = colors.textSecondary)
+                                Icon(Icons.Outlined.Close, "Clear", tint = textSecondary)
                             }
                         }
                     },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = colors.textPrimary,
-                        unfocusedTextColor = colors.textPrimary,
-                        focusedBorderColor = colors.accent,
-                        unfocusedBorderColor = colors.borderSubtle,
-                        focusedContainerColor = colors.surface,
-                        unfocusedContainerColor = colors.surface
+                        focusedTextColor = textPrimary,
+                        unfocusedTextColor = textPrimary,
+                        focusedBorderColor = pillAccent.copy(alpha = 0.6f),
+                        unfocusedBorderColor = Color.Transparent,
+                        focusedContainerColor = searchBg,
+                        unfocusedContainerColor = searchBg,
+                        cursorColor = pillAccent
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                // Ecosystem / Provider Type filter chips
                 if (availableFamilies.size > 1) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         item(key = "fam_all") {
@@ -1117,16 +1161,15 @@ fun ProviderSelectorSheet(
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(if (active) colors.accent else colors.surface)
-                                    .border(1.dp, colors.borderSubtle, CircleShape)
+                                    .background(if (active) pillAccent else pillIdle)
                                     .clickable { selectedFamily = null }
-                                    .padding(horizontal = 16.dp, vertical = 7.dp)
+                                    .padding(horizontal = 16.dp, vertical = 8.dp)
                             ) {
                                 Text(
-                                    text = "All",
-                                    fontSize = 12.sp,
+                                    text = "All types",
+                                    fontSize = 12.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (active) colors.onAccent else colors.textPrimary
+                                    color = if (active) Color(0xFF140F20) else textPrimary
                                 )
                             }
                         }
@@ -1135,107 +1178,167 @@ fun ProviderSelectorSheet(
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(if (active) colors.accent else colors.surface)
-                                    .border(1.dp, colors.borderSubtle, CircleShape)
+                                    .background(if (active) pillAccent else pillIdle)
                                     .clickable { selectedFamily = fam }
-                                    .padding(horizontal = 16.dp, vertical = 7.dp)
+                                    .padding(horizontal = 16.dp, vertical = 8.dp)
                             ) {
                                 Text(
-                                    text = fam.name.lowercase(Locale.US).replaceFirstChar { it.uppercaseChar() },
-                                    fontSize = 12.sp,
+                                    text = providerEcosystemLabel(fam),
+                                    fontSize = 12.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (active) colors.onAccent else colors.textPrimary
+                                    color = if (active) Color(0xFF140F20) else textPrimary
                                 )
                             }
                         }
                     }
                 }
 
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(filtered, key = { it.providerId }) { provider ->
-                        val active = provider.providerId == selectedProviderId
-                        val accent = when (provider.repoType) {
-                            RepoType.CLOUDSTREAM -> Color(0xFF3B82F6)
-                            RepoType.NUVIO -> Color(0xFF8B5CF6)
-                            RepoType.STREMIO -> Color(0xFF7C3AED)
-                            RepoType.SKYSTREAM -> Color(0xFF0EA5E9)
-                            RepoType.HIKARI -> Color(0xFFEC4899)
-                            RepoType.VEGA -> Color(0xFFF59E0B)
-                            RepoType.ZANGETSU -> Color(0xFF10B981)
-                            RepoType.ANYMEX -> Color(0xFFEF4444)
-                            RepoType.ECHO -> Color(0xFF8B5CF6)
-                            RepoType.SEANIME -> Color(0xFF06B6D4)
-                            RepoType.LEGADO -> Color(0xFFD97706)
-                            RepoType.HOME_SERVER -> Color(0xFF14B8A6)
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(if (active) colors.accentDim else colors.surface)
-                                .border(
-                                    1.dp,
-                                    if (active) colors.accent else colors.borderSubtle,
-                                    RoundedCornerShape(16.dp)
-                                )
-                                .clickable { onSelectProvider(provider.providerId) }
-                                .padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            ProviderLogoBadge(
-                                name = provider.name,
-                                iconUrl = provider.iconUrl,
-                                accentColor = accent,
-                                size = 38.dp,
-                                cornerRadius = 11.dp
-                            )
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = provider.name,
-                                    color = colors.textPrimary,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = buildString {
-                                        append(provider.repoType.name.lowercase(Locale.US).replaceFirstChar { it.uppercaseChar() })
-                                        provider.authors.firstOrNull()?.takeIf { it.isNotBlank() }?.let {
-                                            append(" • ")
-                                            append(it)
-                                        }
-                                    },
-                                    color = colors.textSecondary,
-                                    fontSize = 10.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                // Single-column MangaFire-style provider source list
+                if (filtered.isEmpty()) {
                     Box(
                         modifier = Modifier
-                            .clip(CircleShape)
-                            .background(colors.surfaceHigh)
-                            .clickable(onClick = onDismiss)
-                            .padding(horizontal = 20.dp, vertical = 10.dp)
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Text("Close", color = colors.textPrimary, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = "No matching sources found",
+                            color = textSecondary,
+                            fontSize = 14.sp
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(filtered, key = { it.providerId }) { provider ->
+                            val active = provider.providerId == selectedProviderId
+                            val ecoLabel = providerEcosystemLabel(provider.repoType)
+                            val langCode = provider.language.trim().ifBlank { "EN" }.uppercase(Locale.US)
+                            val typeSummary = provider.supportedTypes
+                                .firstOrNull()
+                                ?.name
+                                ?.lowercase(Locale.US)
+                                ?.replaceFirstChar { it.uppercaseChar() }
+                                ?.replace("_", " ")
+                            val subtitleText = listOfNotNull(langCode, ecoLabel, typeSummary).joinToString(" · ")
+                            val monogram = provider.name
+                                .replace(Regex("[^A-Za-z0-9]"), "")
+                                .take(2)
+                                .uppercase(Locale.US)
+                                .ifBlank { "PR" }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(if (active) cardSelectedBg else Color.Transparent)
+                                    .clickable { onSelectProvider(provider.providerId) }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                // Circular icon / monogram with purple ring when selected
+                                Box(
+                                    modifier = Modifier
+                                        .size(46.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF283438))
+                                        .border(
+                                            width = if (active) 2.5.dp else 1.dp,
+                                            color = if (active) pillAccent else Color.White.copy(alpha = 0.08f),
+                                            shape = CircleShape
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (!provider.iconUrl.isNullOrBlank()) {
+                                        ProviderLogoBadge(
+                                            name = provider.name,
+                                            iconUrl = provider.iconUrl,
+                                            accentColor = pillAccent,
+                                            size = 42.dp,
+                                            cornerRadius = 21.dp
+                                        )
+                                    } else {
+                                        Text(
+                                            text = monogram,
+                                            color = textPrimary,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+
+                                // Name + "EN · CloudStream · Anime" subtitle
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = provider.name,
+                                        color = textPrimary,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 15.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = subtitleText,
+                                        color = textSecondary,
+                                        fontSize = 12.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                // Settings icon button when provider exposes configurable settings
+                                if (provider.hasSettings && onOpenProviderSettings != null) {
+                                    IconButton(
+                                        onClick = { onOpenProviderSettings(provider) },
+                                        modifier = Modifier.size(38.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Tune,
+                                            contentDescription = "${provider.name} settings",
+                                            tint = if (active) pillAccent else textPrimary.copy(alpha = 0.85f),
+                                            modifier = Modifier.size(21.dp)
+                                        )
+                                    }
+                                }
+
+                                if (active) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Check,
+                                        contentDescription = "Selected",
+                                        tint = pillAccent,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
     }
+}
+
+private fun providerEcosystemLabel(repoType: RepoType): String = when (repoType) {
+    RepoType.CLOUDSTREAM -> "CloudStream"
+    RepoType.NUVIO -> "Nuvio"
+    RepoType.STREMIO -> "Stremio"
+    RepoType.SKYSTREAM -> "SkyStream"
+    RepoType.HIKARI -> "Hikari"
+    RepoType.VEGA -> "Vega"
+    RepoType.ZANGETSU -> "Zangetsu"
+    RepoType.ANYMEX -> "Anymex"
+    RepoType.ECHO -> "Echo"
+    RepoType.SEANIME -> "Seanime"
+    RepoType.LEGADO -> "Legado"
+    RepoType.HOME_SERVER -> "Home Server"
 }
 
 private const val HERO_TRAILER_MAX_MS = 30_000L

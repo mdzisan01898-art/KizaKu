@@ -33,6 +33,61 @@ class AniyomiRepoParser @Inject constructor(
     private val anymeXAndLegadoParsers: AnymeXAndLegadoParsers
 ) {
     constructor(json: Json) : this(json, AnymeXAndLegadoParsers(json))
+
+    /**
+     * Detects an Aniyomi / Mihon / Keiyoushi / Yūzōnō `repo.json` descriptor that points to
+     * `index_v2` (`index.pb`) instead of embedding extensions inline.
+     * Returns candidate index URLs in priority order plus an optional display name from `meta`.
+     */
+    data class IndexDescriptor(
+        val candidateUrls: List<String>,
+        val displayName: String? = null
+    )
+
+    fun extractIndexDescriptor(rawJson: String, resolvedUrl: String): IndexDescriptor? {
+        val trimmed = rawJson.trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+        if (!trimmed.startsWith('{')) return null
+        val obj = runCatching { json.parseToJsonElement(trimmed) as? JsonObject }.getOrNull() ?: return null
+        val indexV2 = obj.str("index_v2")?.trim()?.takeIf { it.isNotBlank() }
+        val indexUrl = obj.str("indexUrl")?.trim()?.takeIf { it.isNotBlank() }
+        val metaObj = obj["meta"] as? JsonObject
+        val metaName = metaObj?.str("name")?.trim()?.takeIf { it.isNotBlank() }
+            ?: metaObj?.str("shortName")?.trim()?.takeIf { it.isNotBlank() }
+        val hasSigningMeta = metaObj?.str("signingKeyFingerprint") != null
+        if (indexV2 == null && indexUrl == null && !hasSigningMeta) return null
+
+        val repoBase = resolvedUrl.substringBeforeLast('/', missingDelimiterValue = resolvedUrl)
+        val candidates = buildList {
+            indexV2?.let { add(resolveDescriptorUrl(repoBase, it)) }
+            indexUrl?.let { add(resolveDescriptorUrl(repoBase, it)) }
+            add("$repoBase/index.min.json")
+            add("$repoBase/index.json")
+            add("$repoBase/index.pb")
+        }.distinct()
+        return IndexDescriptor(candidateUrls = candidates, displayName = metaName)
+    }
+
+    fun isAniyomiExtensionArray(rawJson: String): Boolean {
+        val trimmed = rawJson.trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+        if (!trimmed.startsWith('[')) return false
+        val arr = runCatching { json.parseToJsonElement(trimmed) as? JsonArray }.getOrNull() ?: return false
+        val first = arr.firstOrNull() as? JsonObject ?: return false
+        val pkg = (first.str("pkg") ?: first.str("packageName")).orEmpty().lowercase(Locale.US)
+        return pkg.contains(".animeextension.") ||
+            pkg.contains(".tachiyomi.extension.") ||
+            pkg.contains(".aniyomi.") ||
+            ("apk" in first && "sources" in first && "lang" in first)
+    }
+
+    private fun resolveDescriptorUrl(baseUrl: String, target: String): String {
+        val clean = target.trim()
+        return if (clean.startsWith("http://", ignoreCase = true) || clean.startsWith("https://", ignoreCase = true)) {
+            clean
+        } else {
+            "${baseUrl.removeSuffix("/")}/${clean.removePrefix("/")}"
+        }
+    }
+
     /**
      * Parses raw bytes from any supported Novels & Manga repository:
      * - LNReader v3 plugins JSON (`plugins.min.json`)

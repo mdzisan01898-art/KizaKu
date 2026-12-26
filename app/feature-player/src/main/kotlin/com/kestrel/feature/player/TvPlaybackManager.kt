@@ -467,10 +467,17 @@ class TvPlaybackManager(
             srcLower.contains("pixeldrain.") ||
             srcLower.contains("x-amz-signature=")
         val requestHeaders = rawHeaders.filterKeys { k ->
-            !k.equals("user-agent", ignoreCase = true) &&
-                !k.equals("connection", ignoreCase = true) &&
-                !k.equals("keep-alive", ignoreCase = true) &&
-                !(isSignedCloud && (k.equals("referer", ignoreCase = true) || k.equals("origin", ignoreCase = true)))
+            val lk = k.lowercase()
+            val v = rawHeaders[k].orEmpty().trim()
+            val isInvalidRefOrOrigin = (lk == "referer" || lk == "origin") &&
+                !v.startsWith("http://", ignoreCase = true) &&
+                !v.startsWith("https://", ignoreCase = true)
+            lk !in setOf(
+                "user-agent", "connection", "keep-alive", "host",
+                "content-length", "transfer-encoding", "range", "accept-encoding"
+            ) &&
+                !isInvalidRefOrOrigin &&
+                !(isSignedCloud && (lk == "referer" || lk == "origin"))
         }
 
         dataSourceFactory.updateRequestConfig(userAgent, requestHeaders, source.id, source.url)

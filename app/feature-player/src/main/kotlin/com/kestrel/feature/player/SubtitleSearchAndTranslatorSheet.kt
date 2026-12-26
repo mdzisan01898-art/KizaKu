@@ -428,7 +428,7 @@ fun InPlayerSubtitleAndTranslatorDrawer(
                                     }.getOrElse { emptyList() }
                                     onlineTracks = found
                                     isSearching = false
-                                    searchStatus = if (found.isEmpty()) "No subtitles found." else "${found.size} tracks ready"
+                                    searchStatus = if (found.isEmpty()) "No subtitles found." else "${found.size} tracks ready — scroll down to translate"
                                 }
                             }
                             .padding(horizontal = 14.dp),

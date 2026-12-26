@@ -1121,7 +1121,9 @@ private fun SettingsHubPage(
     mangaInstalledCount: Int = 0
 ) {
     val navClearance = kestrelNavClearance()
-    val query = summary.settingsSearchQuery
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var searchOpen by remember { mutableStateOf(false) }
+    var recentKeys by remember { mutableStateOf(ModernRecentSettingsStore.load(ctx)) }
     val searchableItems = remember {
         listOf(
             SettingsSearchEntry(
@@ -1267,480 +1269,235 @@ private fun SettingsHubPage(
         )
     }
 
-    val filteredResults = remember(query, searchableItems) {
-        val q = query.trim().lowercase(Locale.US)
-        if (q.isEmpty()) emptyList()
-        else searchableItems.filter {
-            it.title.lowercase(Locale.US).contains(q) ||
-                it.breadcrumb.lowercase(Locale.US).contains(q) ||
-                it.keywords.contains(q)
+    val modernItems = remember(searchableItems) {
+        searchableItems.map { entry ->
+            ModernSettingsSearchItem(
+                key = entry.destination.name,
+                title = entry.title,
+                breadcrumb = entry.breadcrumb,
+                keywords = entry.keywords,
+                target = entry.destination
+            )
         }
     }
 
-    val onOpenPlug = remember(onNavigate) { { onNavigate(SettingsDestination.KESTREL_PLUG) } }
-    val onOpenStudio = remember(onNavigate) { { onNavigate(SettingsDestination.APP_UI_EDITOR_STUDIO) } }
-    val onOpenAppearance = remember(onNavigate) { { onNavigate(SettingsDestination.APP_APPEARANCE) } }
-    val onOpenAppLayout = remember(onNavigate) { { onNavigate(SettingsDestination.APP_LAYOUT) } }
-    val onOpenAppCustomize = remember(onNavigate) { { onNavigate(SettingsDestination.APP_CUSTOMIZE) } }
-    val onOpenRepoInstalls = remember(onNavigate) { { onNavigate(SettingsDestination.REPO_INSTALLS) } }
-    val onOpenPluginDownload = remember(onNavigate) { { onNavigate(SettingsDestination.PLUGIN_DOWNLOAD) } }
-    val onOpenAddons = remember(onNavigate) { { onNavigate(SettingsDestination.ADDONS) } }
-    val onOpenMangaNovel = remember(onNavigate) { { onNavigate(SettingsDestination.MANGA_NOVEL_HUB) } }
-    val onOpenScraper = remember(onNavigate) { { onNavigate(SettingsDestination.UNIVERSAL_SCRAPER) } }
-    val onOpenServers = remember(onNavigate) { { onNavigate(SettingsDestination.SERVERS) } }
-    val onOpenWatchParty = remember(onNavigate) { { onNavigate(SettingsDestination.WATCH_PARTY) } }
-    val onOpenPlayerCust = remember(onNavigate) { { onNavigate(SettingsDestination.PLAYER_CUSTOMIZATION) } }
-    val onOpenPlayer = remember(onNavigate) { { onNavigate(SettingsDestination.PLAYER) } }
-    val onOpenNotifs = remember(onNavigate) { { onNavigate(SettingsDestination.NOTIFICATIONS) } }
-    val onClearQuery = remember(onSearchChanged) { { onSearchChanged("") } }
+    val navigateTracked: (SettingsDestination) -> Unit = remember(onNavigate, ctx) {
+        { dest ->
+            ModernRecentSettingsStore.record(ctx, dest.name)
+            recentKeys = ModernRecentSettingsStore.load(ctx)
+            onNavigate(dest)
+        }
+    }
 
-    LazyColumn(
+    BackHandler(enabled = searchOpen) {
+        searchOpen = false
+    }
+
+    if (searchOpen) {
+        ModernSettingsSearchScreen(
+            items = modernItems,
+            recentKeys = recentKeys,
+            onBack = { searchOpen = false },
+            onSelect = { item ->
+                ModernRecentSettingsStore.record(ctx, item.key)
+                recentKeys = ModernRecentSettingsStore.load(ctx)
+                searchOpen = false
+                onNavigate(item.target)
+            }
+        )
+    } else LazyColumn(
         modifier = Modifier
             .fillMaxSize()
+            .background(ModernSettingsPalette.Background)
             .statusBarsPadding(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = navClearance + 24.dp),
-        verticalArrangement = Arrangement.spacedBy(0.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = navClearance + 28.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
         flingBehavior = rememberKestrelFling()
     ) {
-        item(key = "hub_title", contentType = "settings_header") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .background(CardSurface)
-                        .border(1.dp, DividerLine.copy(alpha = 0.7f), CircleShape)
-                        .clickable(onClick = onExitSettings),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                        contentDescription = "Back",
-                        tint = InkPrimary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "Settings",
-                        fontSize = 28.sp,
-                        lineHeight = 32.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.5).sp,
-                        color = InkPrimary
-                    )
-                    Text(
-                        text = "Customize your Kizaku experience",
-                        fontSize = 13.sp,
-                        color = InkSecondary
-                    )
-                }
+        item(key = "hub_topbar") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ModernSettingsTopBar(
+                    onBack = onExitSettings,
+                    onSearch = { searchOpen = true }
+                )
+                ModernSettingsLargeTitle("Settings")
             }
         }
 
-        // Account / Profile Switcher Card
-        item(key = "hub_profile_card", contentType = "settings_card") {
-            val iconPalette = LocalSettingsIconPalette.current
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 14.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(CardSurface)
-                    .border(1.dp, DividerLine.copy(alpha = 0.65f), RoundedCornerShape(24.dp))
-                    .clickable(onClick = onSwitchProfile)
-                    .padding(horizontal = 16.dp, vertical = 15.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(iconPalette.container),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (activeProfile != null && !activeProfile.avatarUrl.isNullOrBlank()) {
-                        AsyncImage(
-                            model = rememberKestrelImageRequest(activeProfile.avatarUrl, emptyMap(), 92, 92),
-                            contentDescription = activeProfile.name,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp))
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Outlined.Person,
-                            contentDescription = null,
-                            tint = iconPalette.iconTint,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                }
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = activeProfile?.name ?: "Guest Profile",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = InkPrimary
-                    )
-                    Text(
-                        text = "${activeProfile?.subtitle ?: "Local account"} • Tap to switch profile",
-                        fontSize = 12.5.sp,
-                        color = InkSecondary
-                    )
-                }
-                Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = InkMuted,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-        }
-
-        item(key = "hub_search", contentType = "settings_search") {
-            Box(modifier = Modifier.padding(bottom = 14.dp)) {
-                OledSearchField(
-                    value = query,
-                    onValueChange = onSearchChanged,
-                    placeholder = "Search settings...",
-                    onClear = onClearQuery
-                )
-            }
+        item(key = "hub_theme_banner") {
+            ModernThemeBannerCard(onClick = { navigateTracked(SettingsDestination.APP_APPEARANCE) })
         }
 
         if (!summary.bannerMessage.isNullOrBlank()) {
             item(key = "hub_banner", contentType = "settings_banner") {
-                Box(modifier = Modifier.padding(bottom = 14.dp)) {
-                    OledBanner(
-                        message = summary.bannerMessage,
-                        isError = summary.bannerIsError,
-                        onDismiss = onDismissBanner
+                OledBanner(
+                    message = summary.bannerMessage,
+                    isError = summary.bannerIsError,
+                    onDismiss = onDismissBanner
+                )
+            }
+        }
+
+        item(key = "hub_group_appearance") {
+            ModernSettingsGroupCard {
+                ModernSettingsRow(
+                    icon = Icons.Outlined.Tune,
+                    iconTint = ModernSettingsPalette.Green,
+                    title = "App Appearance",
+                    showDivider = true,
+                    onClick = { navigateTracked(SettingsDestination.APP_APPEARANCE) }
+                )
+                ModernSettingsRow(
+                    icon = Icons.Outlined.DashboardCustomize,
+                    iconTint = ModernSettingsPalette.Blue,
+                    title = "App Layout & Navigation Bar",
+                    showDivider = true,
+                    onClick = { navigateTracked(SettingsDestination.APP_LAYOUT) }
+                )
+                ModernSettingsRow(
+                    icon = Icons.Outlined.DesignServices,
+                    iconTint = ModernSettingsPalette.Purple,
+                    title = "App UI Editor Studio",
+                    showDivider = true,
+                    onClick = { navigateTracked(SettingsDestination.APP_UI_EDITOR_STUDIO) }
+                )
+                ModernSettingsRow(
+                    icon = Icons.Outlined.Tune,
+                    iconTint = ModernSettingsPalette.Yellow,
+                    title = "App Customize",
+                    showDivider = true,
+                    onClick = { navigateTracked(SettingsDestination.APP_CUSTOMIZE) }
+                )
+                ModernSettingsRow(
+                    icon = Icons.Outlined.Palette,
+                    iconTint = ModernSettingsPalette.Orange,
+                    title = "App Mode",
+                    showDivider = true,
+                    onClick = { navigateTracked(SettingsDestination.KESTREL_PLUG) }
+                )
+                ModernSettingsRow(
+                    icon = Icons.Outlined.Person,
+                    iconTint = ModernSettingsPalette.Cyan,
+                    title = activeProfile?.name ?: "Guest Profile",
+                    subtitle = "Tap to switch profile",
+                    showDivider = false,
+                    onClick = onSwitchProfile
+                )
+            }
+        }
+
+        item(key = "hub_group_sources") {
+            ModernSettingsGroupCard {
+                ModernSettingsRow(
+                    icon = Icons.Outlined.FolderOpen,
+                    iconTint = ModernSettingsPalette.Coral,
+                    title = "Repository & Provider Manager",
+                    showDivider = true,
+                    onClick = { navigateTracked(SettingsDestination.REPO_INSTALLS) }
+                )
+                ModernSettingsRow(
+                    icon = Icons.Outlined.Download,
+                    iconTint = ModernSettingsPalette.Green,
+                    title = "Plugin Download",
+                    showDivider = true,
+                    onClick = { navigateTracked(SettingsDestination.PLUGIN_DOWNLOAD) }
+                )
+                ModernSettingsRow(
+                    icon = Icons.Outlined.Extension,
+                    iconTint = ModernSettingsPalette.Blue,
+                    title = "Addons",
+                    showDivider = true,
+                    onClick = { navigateTracked(SettingsDestination.ADDONS) }
+                )
+                ModernSettingsRow(
+                    icon = Icons.Outlined.AutoStories,
+                    iconTint = ModernSettingsPalette.Purple,
+                    title = "Novels & Manga",
+                    showDivider = true,
+                    onClick = { navigateTracked(SettingsDestination.MANGA_NOVEL_HUB) }
+                )
+                ModernSettingsRow(
+                    icon = Icons.Outlined.Language,
+                    iconTint = ModernSettingsPalette.Teal,
+                    title = "Universal Scraper",
+                    showDivider = true,
+                    onClick = { navigateTracked(SettingsDestination.UNIVERSAL_SCRAPER) }
+                )
+                ModernSettingsRow(
+                    icon = Icons.Outlined.Dns,
+                    iconTint = ModernSettingsPalette.Yellow,
+                    title = "Servers",
+                    showDivider = false,
+                    onClick = { navigateTracked(SettingsDestination.SERVERS) }
+                )
+            }
+        }
+
+        item(key = "hub_group_discover") {
+            val nextFolders = KestrelNextSettingsFolder.entries
+            val folderColors = listOf(
+                ModernSettingsPalette.Orange,
+                ModernSettingsPalette.Green,
+                ModernSettingsPalette.Blue,
+                ModernSettingsPalette.Purple
+            )
+            ModernSettingsGroupCard {
+                nextFolders.forEachIndexed { idx, folder ->
+                    ModernSettingsRow(
+                        icon = folder.icon,
+                        iconTint = folderColors[idx % folderColors.size],
+                        title = folder.title,
+                        showDivider = idx < nextFolders.lastIndex,
+                        onClick = { navigateTracked(folder.destination) }
                     )
                 }
             }
         }
 
-        if (query.isNotBlank()) {
-            item(key = "results_label", contentType = "settings_eyebrow") {
-                Box(modifier = Modifier.padding(bottom = 10.dp)) {
-                    SectionEyebrow("RESULTS")
-                }
-            }
-            if (filteredResults.isEmpty()) {
-                item(key = "results_empty", contentType = "settings_card") {
-                    OledGroupCard {
-                        Text(
-                            text = "No matching settings for \"$query\".",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = InkSecondary,
-                            modifier = Modifier.padding(16.dp)
-                        )
-                    }
-                }
-            } else {
-                items(
-                    count = filteredResults.size,
-                    key = { idx -> "search_res_${filteredResults[idx].destination.name}" },
-                    contentType = { "settings_row" }
-                ) { idx ->
-                    val entry = filteredResults[idx]
-                    if (filteredResults.size == 1) {
-                        OledGroupCard {
-                            SettingsMenuRow(
-                                icon = entry.icon,
-                                title = entry.title,
-                                subtitle = entry.breadcrumb,
-                                onClick = { onNavigate(entry.destination) }
-                            )
-                        }
-                    } else {
-                        val pos = when (idx) {
-                            0 -> GroupRowPosition.TOP
-                            filteredResults.lastIndex -> GroupRowPosition.BOTTOM
-                            else -> GroupRowPosition.MIDDLE
-                        }
-                        OledGroupedRow(
-                            position = pos,
-                            icon = entry.icon,
-                            title = entry.title,
-                            subtitle = entry.breadcrumb,
-                            onClick = { onNavigate(entry.destination) }
-                        )
-                    }
-                }
-            }
-        } else {
-            item(key = "group_app_mode_folder", contentType = "settings_card") {
-                OledGroupCard(modifier = Modifier.padding(bottom = 14.dp)) {
-                    TextOnlyMenuRow(
-                        title = "App Mode",
-                        subtitle = summary.plugSummary,
-                        onClick = onOpenPlug
-                    )
-                }
-            }
-
-            // Section 1: Appearance & Layout (recycled row-by-row for smooth 120fps scrolling)
-            item(key = "label_appearance_layout", contentType = "settings_eyebrow") {
-                Box(modifier = Modifier.padding(bottom = 10.dp)) {
-                    SectionEyebrow("APPEARANCE & LAYOUT")
-                }
-            }
-            item(key = "row_studio", contentType = "settings_row") {
-                OledGroupedRow(
-                    position = GroupRowPosition.TOP,
-                    icon = Icons.Outlined.DesignServices,
-                    title = "App UI Editor Studio",
-                    subtitle = summary.studioSummary,
-                    onClick = onOpenStudio
-                )
-            }
-            item(key = "row_appearance", contentType = "settings_row") {
-                OledGroupedRow(
-                    position = GroupRowPosition.MIDDLE,
-                    icon = Icons.Outlined.Palette,
-                    title = "App Appearance",
-                    subtitle = summary.appearanceSummary,
-                    onClick = onOpenAppearance
-                )
-            }
-            item(key = "row_layout", contentType = "settings_row") {
-                OledGroupedRow(
-                    position = GroupRowPosition.MIDDLE,
-                    icon = Icons.Outlined.DashboardCustomize,
-                    title = "App Layout & Navigation Bar",
-                    subtitle = summary.layoutSummary,
-                    onClick = onOpenAppLayout
-                )
-            }
-            item(key = "row_customize", contentType = "settings_row") {
-                Box(modifier = Modifier.padding(bottom = 14.dp)) {
-                    OledGroupedRow(
-                        position = GroupRowPosition.BOTTOM,
-                        icon = Icons.Outlined.Tune,
-                        title = "App Customize",
-                        subtitle = summary.customizeSummary,
-                        onClick = onOpenAppCustomize
-                    )
-                }
-            }
-
-            // Section 2: Sources & Plugins
-            item(key = "label_sources", contentType = "settings_eyebrow") {
-                Box(modifier = Modifier.padding(bottom = 10.dp)) {
-                    SectionEyebrow("SOURCES & REPOSITORIES")
-                }
-            }
-            item(key = "row_repo_manager", contentType = "settings_row") {
-                OledGroupedRow(
-                    position = GroupRowPosition.TOP,
-                    icon = Icons.Outlined.FolderOpen,
-                    title = "Repository & Provider Manager",
-                    subtitle = summary.repoManagerSummary,
-                    onClick = onOpenRepoInstalls
-                )
-            }
-            item(key = "row_plugin_download", contentType = "settings_row") {
-                OledGroupedRow(
-                    position = GroupRowPosition.MIDDLE,
-                    icon = Icons.Outlined.Download,
-                    title = "Plugin Download",
-                    subtitle = summary.pluginDownloadSummary,
-                    onClick = onOpenPluginDownload
-                )
-            }
-            item(key = "row_addons", contentType = "settings_row") {
-                OledGroupedRow(
-                    position = GroupRowPosition.MIDDLE,
-                    icon = Icons.Outlined.Extension,
-                    title = "Addons",
-                    subtitle = summary.addonsSummary,
-                    onClick = onOpenAddons
-                )
-            }
-            item(key = "row_manga_novel", contentType = "settings_row") {
-                OledGroupedRow(
-                    position = GroupRowPosition.MIDDLE,
-                    icon = Icons.Outlined.AutoStories,
-                    title = "Novels & Manga",
-                    subtitle = "$mangaRepoCount repositories (LNReader, Kotatsu, Aniyomi) • $mangaInstalledCount installed",
-                    onClick = onOpenMangaNovel
-                )
-            }
-            item(key = "row_universal_scraper", contentType = "settings_row") {
-                OledGroupedRow(
-                    position = GroupRowPosition.MIDDLE,
-                    icon = Icons.Outlined.Language,
-                    title = "Universal Scraper",
-                    subtitle = "Scrape any website via link inside Kizaku without ads or redirects",
-                    onClick = onOpenScraper
-                )
-            }
-            item(key = "row_servers", contentType = "settings_row") {
-                Box(modifier = Modifier.padding(bottom = 14.dp)) {
-                    OledGroupedRow(
-                        position = GroupRowPosition.BOTTOM,
-                        icon = Icons.Outlined.Dns,
-                        title = "Servers",
-                        subtitle = summary.serversSummary,
-                        onClick = onOpenServers
-                    )
-                }
-            }
-
-            // Section 2b: Discover, Home Servers, Integrations & AI Curator
-            item(key = "label_kestrel_next", contentType = "settings_eyebrow") {
-                Box(modifier = Modifier.padding(bottom = 10.dp)) {
-                    SectionEyebrow("DISCOVER & INTEGRATIONS")
-                }
-            }
-            val nextFolders = KestrelNextSettingsFolder.entries
-            items(
-                count = nextFolders.size,
-                key = { idx -> "kestrel_next_${nextFolders[idx].name}" },
-                contentType = { "settings_row" }
-            ) { idx ->
-                val folder = nextFolders[idx]
-                val pos = when (idx) {
-                    0 -> GroupRowPosition.TOP
-                    nextFolders.lastIndex -> GroupRowPosition.BOTTOM
-                    else -> GroupRowPosition.MIDDLE
-                }
-                Box(modifier = if (idx == nextFolders.lastIndex) Modifier.padding(bottom = 14.dp) else Modifier) {
-                    OledGroupedRow(
-                        position = pos,
-                        icon = folder.icon,
-                        title = folder.title,
-                        subtitle = folder.subtitle,
-                        onClick = { onNavigate(folder.destination) }
-                    )
-                }
-            }
-
-            // Section 3: Player, Notifications & Updates
-            item(key = "label_system", contentType = "settings_eyebrow") {
-                Box(modifier = Modifier.padding(bottom = 10.dp)) {
-                    SectionEyebrow("PLAYER & SYSTEM")
-                }
-            }
-            item(key = "row_watch_party", contentType = "settings_row") {
-                OledGroupedRow(
-                    position = GroupRowPosition.TOP,
-                    icon = Icons.Outlined.Group,
-                    title = "Watch Party",
-                    subtitle = "Join friends with a party code • Sync playback & live chat",
-                    onClick = onOpenWatchParty
-                )
-            }
-            item(key = "row_player_cust", contentType = "settings_row") {
-                OledGroupedRow(
-                    position = GroupRowPosition.MIDDLE,
-                    icon = Icons.Outlined.DisplaySettings,
-                    title = "Player UI Customization & Icon Studio",
-                    subtitle = "Draw icons, AI Auto Fix, sizes, colors, sliders & progress bar",
-                    onClick = onOpenPlayerCust
-                )
-            }
-            item(key = "row_player", contentType = "settings_row") {
-                OledGroupedRow(
-                    position = GroupRowPosition.MIDDLE,
+        item(key = "hub_group_system") {
+            ModernSettingsGroupCard {
+                ModernSettingsRow(
                     icon = Icons.Outlined.PlayCircle,
+                    iconTint = ModernSettingsPalette.Yellow,
                     title = "Player",
-                    subtitle = summary.playerSummary,
-                    onClick = onOpenPlayer
+                    showDivider = true,
+                    onClick = { navigateTracked(SettingsDestination.PLAYER) }
                 )
-            }
-            item(key = "row_notifications", contentType = "settings_row") {
-                OledGroupedRow(
-                    position = GroupRowPosition.MIDDLE,
+                ModernSettingsRow(
+                    icon = Icons.Outlined.DisplaySettings,
+                    iconTint = ModernSettingsPalette.Pink,
+                    title = "Player UI Customization",
+                    showDivider = true,
+                    onClick = { navigateTracked(SettingsDestination.PLAYER_CUSTOMIZATION) }
+                )
+                ModernSettingsRow(
+                    icon = Icons.Outlined.Group,
+                    iconTint = ModernSettingsPalette.Blue,
+                    title = "Watch Party",
+                    showDivider = true,
+                    onClick = { navigateTracked(SettingsDestination.WATCH_PARTY) }
+                )
+                ModernSettingsRow(
                     icon = Icons.Outlined.NotificationsActive,
+                    iconTint = ModernSettingsPalette.Green,
                     title = "Notifications & Smart Sync",
-                    subtitle = summary.notificationsSummary,
-                    onClick = onOpenNotifs
+                    showDivider = true,
+                    onClick = { navigateTracked(SettingsDestination.NOTIFICATIONS) }
                 )
-            }
-            item(key = "row_updates", contentType = "settings_row") {
-                OledGroupedRow(
-                    position = GroupRowPosition.MIDDLE,
+                ModernSettingsRow(
                     icon = Icons.Outlined.SystemUpdate,
+                    iconTint = ModernSettingsPalette.Orange,
                     title = "Check for Updates",
-                    subtitle = "Installed version v${summary.currentVersionName} • GitHub Releases",
+                    subtitle = "v${summary.currentVersionName}",
+                    showDivider = true,
                     onClick = onCheckForUpdates
                 )
-            }
-            item(key = "row_disclaimer", contentType = "settings_row") {
-                Box(modifier = Modifier.padding(bottom = 14.dp)) {
-                    OledGroupedRow(
-                        position = GroupRowPosition.BOTTOM,
-                        icon = Icons.Outlined.Refresh,
-                        title = "Startup Disclaimer",
-                        subtitle = "Show the extension & source notice again on next launch.",
-                        onClick = onResetDisclaimer
-                    )
-                }
-            }
-
-            // Tinted Action Pills
-            item(key = "hub_quick_pills", contentType = "settings_pills") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .clip(CircleShape)
-                            .background(CrimsonAccent.copy(alpha = 0.22f))
-                            .border(1.dp, CrimsonAccent.copy(alpha = 0.45f), CircleShape)
-                            .clickable(onClick = onOpenRepoInstalls),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Manage Installs",
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = InkPrimary
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(48.dp)
-                            .clip(CircleShape)
-                            .background(Color(0x22FFFFFF))
-                            .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
-                            .clickable(onClick = onCheckForUpdates),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "Check Updates",
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = InkPrimary
-                        )
-                    }
-                }
-            }
-
-            item(key = "hub_version_footer", contentType = "settings_footer") {
-                Text(
-                    text = "Kizaku v${summary.currentVersionName} • ${summary.totalActiveExtensions} active extensions",
-                    fontSize = 12.sp,
-                    color = InkMuted,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 6.dp)
-                        .padding(horizontal = 4.dp)
+                ModernSettingsRow(
+                    icon = Icons.Outlined.Refresh,
+                    iconTint = ModernSettingsPalette.Teal,
+                    title = "Startup Disclaimer",
+                    showDivider = false,
+                    onClick = onResetDisclaimer
                 )
             }
         }
@@ -4383,7 +4140,7 @@ private fun ServerExtensionPickerDialog(
 }
 
 @Composable
-internal fun NuvioSettingsDialog(
+fun NuvioSettingsDialog(
     target: ProviderSettingsUiTarget.NuvioConfig,
     isSaving: Boolean,
     errorMessage: String?,
@@ -4476,7 +4233,7 @@ internal fun NuvioSettingsDialog(
 }
 
 @Composable
-internal fun StremioSettingsDialog(
+fun StremioSettingsDialog(
     target: ProviderSettingsUiTarget.StremioConfig,
     isSaving: Boolean,
     errorMessage: String?,

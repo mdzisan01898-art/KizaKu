@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kestrel.core.designsystem.KestrelTheme
 import com.kestrel.domain.model.Episode
+import com.kestrel.domain.model.StreamMetadataParser
 import com.kestrel.domain.model.StreamSource
 import java.util.Locale
 
@@ -91,7 +92,8 @@ fun KizakuDownloadFlowSheet(
         qualityLabel: String,
         subtitleLang: String,
         permanentStorage: Boolean,
-        autoDeleteDays: String
+        autoDeleteDays: String,
+        audioLabel: String
     ) -> Unit,
     isMovie: Boolean = false,
     sourceNameHint: String? = null,
@@ -106,11 +108,14 @@ fun KizakuDownloadFlowSheet(
     var permanentStorage by remember { mutableStateOf(prefs.getBoolean("permanent", false)) }
     var autoDeleteTimer by remember { mutableStateOf(prefs.getString("auto_delete", "Never") ?: "Never") }
     var selectedQuality by remember { mutableStateOf(prefs.getString("quality", "Best") ?: "Best") }
+    var selectedAudioLang by remember { mutableStateOf(prefs.getString("audio_lang", "Auto") ?: "Auto") }
     var selectedSubLang by remember { mutableStateOf(prefs.getString("subtitles", "None") ?: "None") }
     var dontAskAgain by remember { mutableStateOf(prefs.getBoolean("dont_ask_again", false)) }
     var showTips by remember { mutableStateOf(false) }
     var showServers by remember { mutableStateOf(false) }
-    var selectedSourceId by remember(streams) { mutableStateOf(streams.firstOrNull()?.id ?: "") }
+    var selectedSourceId by remember(streams, selectedAudioLang, selectedQuality) {
+        mutableStateOf(pickBestStreamForSelection(streams, selectedQuality, selectedAudioLang)?.id ?: "")
+    }
 
     val freeSpaceLabel = remember(context) {
         runCatching {
@@ -120,9 +125,23 @@ fun KizakuDownloadFlowSheet(
         }.getOrNull() ?: "Checking storage…"
     }
 
-    val chosenSource = streams.firstOrNull { it.id == selectedSourceId }
-        ?: pickBestStreamForQuality(streams, selectedQuality)
-        ?: streams.firstOrNull()
+    val audioOptions = remember(streams) {
+        val detected = streams.mapNotNull { src ->
+            val tag = detectDownloadAudioCategory(src)
+            if (tag == "Original") null else tag
+        }.distinct()
+        (listOf("Auto", "English (Dub)", "Subbed") + detected).distinct()
+    }
+    val orderedStreams = remember(streams, selectedQuality, selectedAudioLang) {
+        sortStreamsForDownloadSelection(streams, selectedQuality, selectedAudioLang)
+    }
+    val matchingAudioCount = remember(streams, selectedAudioLang) {
+        if (selectedAudioLang == "Auto") streams.size
+        else streams.count { matchesDownloadAudioCategory(it, selectedAudioLang) }
+    }
+    val chosenSource = orderedStreams.firstOrNull { it.id == selectedSourceId }
+        ?: pickBestStreamForSelection(streams, selectedQuality, selectedAudioLang)
+        ?: orderedStreams.firstOrNull()
 
     val effectiveEpisode = targetEpisode ?: allEpisodes.firstOrNull()
     val mediaLabel = when {
@@ -312,7 +331,7 @@ fun KizakuDownloadFlowSheet(
                         textSecondary = colors.textSecondary,
                         onClick = {
                             selectedQuality = q
-                            selectedSourceId = pickBestStreamForQuality(streams, q)?.id ?: selectedSourceId
+                            selectedSourceId = pickBestStreamForSelection(streams, q, selectedAudioLang)?.id ?: selectedSourceId
                             prefs.edit().putString("quality", q).apply()
                         }
                     )
@@ -332,11 +351,50 @@ fun KizakuDownloadFlowSheet(
                         textSecondary = colors.textSecondary,
                         onClick = {
                             selectedQuality = q
-                            selectedSourceId = pickBestStreamForQuality(streams, q)?.id ?: selectedSourceId
+                            selectedSourceId = pickBestStreamForSelection(streams, q, selectedAudioLang)?.id ?: selectedSourceId
                             prefs.edit().putString("quality", q).apply()
                         }
                     )
                 }
+            }
+        }
+
+        // Audio Language (Dub / English / Subbed / etc.)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = "Audio language",
+                color = colors.textPrimary,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                audioOptions.forEach { lang ->
+                    DownloadSelectChip(
+                        label = lang,
+                        selected = selectedAudioLang == lang,
+                        accent = accentTint,
+                        selectedBg = selectedPillBg,
+                        textPrimary = colors.textPrimary,
+                        textSecondary = colors.textSecondary,
+                        onClick = {
+                            selectedAudioLang = lang
+                            selectedSourceId = pickBestStreamForSelection(streams, selectedQuality, lang)?.id ?: selectedSourceId
+                            prefs.edit().putString("audio_lang", lang).apply()
+                        }
+                    )
+                }
+            }
+            if (selectedAudioLang != "Auto" && streams.isNotEmpty() && matchingAudioCount == 0 && !isResolving) {
+                Text(
+                    text = "No $selectedAudioLang server found yet among ${streams.size} source(s). Expand Server below or tap Refresh.",
+                    color = colors.statusWarning,
+                    fontSize = 11.5.sp
+                )
             }
         }
 
@@ -418,8 +476,9 @@ fun KizakuDownloadFlowSheet(
                 if (!errorMessage.isNullOrBlank() && streams.isEmpty()) {
                     Text(errorMessage, color = colors.statusError, fontSize = 12.sp)
                 }
-                streams.take(10).forEach { src ->
+                orderedStreams.take(16).forEach { src ->
                     val active = chosenSource?.id == src.id
+                    val audioTag = detectDownloadAudioCategory(src)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -441,7 +500,12 @@ fun KizakuDownloadFlowSheet(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = listOfNotNull(src.qualityLabel, src.format.name, src.languageTag).joinToString(" • "),
+                                text = listOfNotNull(
+                                    src.qualityLabel,
+                                    src.format.name,
+                                    audioTag,
+                                    src.languageTag?.takeIf { !it.equals(audioTag, ignoreCase = true) }
+                                ).joinToString(" • "),
                                 color = colors.textSecondary,
                                 fontSize = 11.sp,
                                 maxLines = 1,
@@ -534,13 +598,19 @@ fun KizakuDownloadFlowSheet(
                 .background(if (canStart) accentTint else accentTint.copy(alpha = 0.45f))
                 .clickable(enabled = canStart || !isResolving) {
                     if (canStart) {
+                        val effectiveAudioLabel = if (selectedAudioLang != "Auto" && chosenSource != null && matchesDownloadAudioCategory(chosenSource, selectedAudioLang)) {
+                            selectedAudioLang
+                        } else {
+                            chosenSource?.let { detectDownloadAudioCategory(it) } ?: selectedAudioLang
+                        }
                         onStartDownloads(
                             listOfNotNull(effectiveEpisode),
                             chosenSource,
                             selectedQuality.removePrefix("Up to "),
                             selectedSubLang,
                             permanentStorage,
-                            autoDeleteTimer
+                            autoDeleteTimer,
+                            effectiveAudioLabel
                         )
                     } else {
                         onRefreshSources()
@@ -649,8 +719,54 @@ private fun DownloadSelectChip(
     }
 }
 
-private fun pickBestStreamForQuality(streams: List<StreamSource>, selectedQuality: String): StreamSource? {
-    if (streams.isEmpty()) return null
+private fun detectDownloadAudioCategory(source: StreamSource): String {
+    val raw = buildString {
+        append(source.extractorName)
+        append(' ')
+        append(source.qualityLabel)
+        append(' ')
+        append(source.languageTag.orEmpty())
+        append(' ')
+        append(source.audioTags.joinToString(" "))
+        append(' ')
+        append(source.providerName)
+        append(' ')
+        append(source.url)
+    }.lowercase(Locale.US)
+    return when {
+        raw.contains("dual audio") || raw.contains("dual-audio") || raw.contains("multi audio") || raw.contains("multi-audio") -> "Dual Audio"
+        Regex("\\b(dub|dubbed|eng[\\s_-]?dub|english[\\s_-]?audio|en[\\s_-]?dub)\\b").containsMatchIn(raw) -> "English (Dub)"
+        Regex("\\b(hindi|hin)\\b").containsMatchIn(raw) -> "Hindi"
+        Regex("\\b(bengali|bangla)\\b").containsMatchIn(raw) -> "Bengali"
+        Regex("\\b(tamil|telugu|spanish|latino|french|vf)\\b").containsMatchIn(raw) ->
+            StreamMetadataParser.parseLanguage(source)
+        Regex("\\b(sub|subbed|esub|jpn|japanese|vostfr|raw)\\b").containsMatchIn(raw) -> "Subbed"
+        Regex("\\b(english|eng)\\b").containsMatchIn(raw) && !raw.contains("sub") -> "English (Dub)"
+        else -> "Original"
+    }
+}
+
+private fun matchesDownloadAudioCategory(source: StreamSource, requestedAudio: String): Boolean {
+    if (requestedAudio == "Auto") return true
+    val cat = detectDownloadAudioCategory(source)
+    val raw = "${source.extractorName} ${source.qualityLabel} ${source.languageTag.orEmpty()} ${source.audioTags.joinToString(" ")} ${source.providerName} ${source.url}".lowercase(Locale.US)
+    return when {
+        requestedAudio.equals("English (Dub)", ignoreCase = true) ->
+            cat == "English (Dub)" ||
+                cat == "Dual Audio" ||
+                Regex("\\b(dub|dubbed|eng[\\s_-]?dub|english[\\s_-]?dub|english[\\s_-]?audio)\\b").containsMatchIn(raw)
+        requestedAudio.equals("Subbed", ignoreCase = true) ->
+            cat == "Subbed" || cat == "Dual Audio" || Regex("\\b(sub|subbed|jpn|japanese|raw)\\b").containsMatchIn(raw)
+        else -> cat.equals(requestedAudio, ignoreCase = true) || raw.contains(requestedAudio.lowercase(Locale.US))
+    }
+}
+
+private fun sortStreamsForDownloadSelection(
+    streams: List<StreamSource>,
+    selectedQuality: String,
+    selectedAudioLang: String
+): List<StreamSource> {
+    if (streams.size <= 1) return streams
     val target = when {
         selectedQuality.contains("1080") -> 1080
         selectedQuality.contains("720") -> 720
@@ -658,13 +774,25 @@ private fun pickBestStreamForQuality(streams: List<StreamSource>, selectedQualit
         selectedQuality.contains("360") -> 360
         else -> Int.MAX_VALUE
     }
-    if (target == Int.MAX_VALUE) {
-        return streams.maxByOrNull { parseQualityHeight(it.qualityLabel) }
-    }
-    return streams.filter { parseQualityHeight(it.qualityLabel) in 1..target }
-        .maxByOrNull { parseQualityHeight(it.qualityLabel) }
-        ?: streams.firstOrNull()
+    return streams.sortedWith(
+        compareByDescending<StreamSource> { matchesDownloadAudioCategory(it, selectedAudioLang) }
+            .thenByDescending { src ->
+                val h = parseQualityHeight(src.qualityLabel)
+                when {
+                    target == Int.MAX_VALUE -> h
+                    h in 1..target -> 10_000 + h
+                    else -> -kotlin.math.abs(h - target)
+                }
+            }
+            .thenByDescending { it.qualityScore }
+    )
 }
+
+private fun pickBestStreamForSelection(
+    streams: List<StreamSource>,
+    selectedQuality: String,
+    selectedAudioLang: String
+): StreamSource? = sortStreamsForDownloadSelection(streams, selectedQuality, selectedAudioLang).firstOrNull()
 
 private fun parseQualityHeight(label: String?): Int {
     if (label.isNullOrBlank()) return 0

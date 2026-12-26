@@ -534,7 +534,7 @@ internal fun ServerSelectionSheet(
                                         {
                                             it.copy(
                                                 searchAcrossProviders = across,
-                                                targetProviderId = if (across) null else (it.targetProviderId ?: providerPool.firstOrNull()?.providerId)
+                                                targetProviderId = if (across) null else it.targetProviderId
                                             )
                                         },
                                         true

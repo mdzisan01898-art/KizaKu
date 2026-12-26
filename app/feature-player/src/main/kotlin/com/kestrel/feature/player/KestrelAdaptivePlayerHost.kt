@@ -158,7 +158,7 @@ fun KestrelAdaptivePlayerHost(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black)
+                        .background(Color(0xFF14171C))
                         .pointerInput(Unit) {
                             detectTapGestures(onTap = {
                                 if (activeDrawer != KizakuPlayerDrawerKind.NONE) {

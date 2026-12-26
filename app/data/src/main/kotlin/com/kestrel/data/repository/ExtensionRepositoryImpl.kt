@@ -4,14 +4,19 @@ package com.kestrel.data.repository
 import android.os.Process
 
 import com.kestrel.core.di.IoDispatcher
+import com.kestrel.data.local.MangaExtensionDao
+import com.kestrel.data.local.MangaRepoDao
 import com.kestrel.data.local.PluginDao
 import com.kestrel.data.local.RepoDao
 import com.kestrel.data.local.toDomain
 import com.kestrel.data.local.toEntity
 import com.kestrel.data.preferences.AppPreferences
+import com.kestrel.data.remote.AniyomiRepoParser
+import com.kestrel.data.remote.ParsedAniyomiRepo
 import com.kestrel.data.remote.ParsedRepoPayload
 import com.kestrel.data.remote.RepoJsonParser
 import com.kestrel.data.remote.RepoUrlResolver
+import com.kestrel.domain.model.MangaExtensionInstallState
 import com.kestrel.domain.model.PluginInstallState
 import com.kestrel.domain.model.PluginMetadata
 import com.kestrel.domain.model.ProviderSettingsUiTarget
@@ -50,6 +55,9 @@ import javax.inject.Singleton
 class ExtensionRepositoryImpl @Inject constructor(
     private val repoDao: RepoDao,
     private val pluginDao: PluginDao,
+    private val mangaRepoDao: MangaRepoDao,
+    private val mangaExtensionDao: MangaExtensionDao,
+    private val aniyomiRepoParser: AniyomiRepoParser,
     private val urlResolver: RepoUrlResolver,
     private val jsonParser: RepoJsonParser,
     private val installer: PluginInstaller,
@@ -162,6 +170,19 @@ class ExtensionRepositoryImpl @Inject constructor(
         if (urlResolver.isMegaRepoInput(rawInput, resolvedUrl)) {
             return syncCloudStreamMegaDatabase()
         }
+        // Automatically handle Aniyomi / Mihon / Keiyoushi / Yūzōnō v2 repo.json or index.min.json
+        // pasted into Stream Sources so it never fails with "Unrecognized repository manifest format".
+        val aniyomiDescriptor = runCatching {
+            aniyomiRepoParser.extractIndexDescriptor(manifestBody, resolvedUrl)
+        }.getOrNull()
+        if (aniyomiDescriptor != null || aniyomiRepoParser.isAniyomiExtensionArray(manifestBody)) {
+            return importAniyomiRepoFromStreamScreen(
+                rawInput = rawInput.trim(),
+                resolvedUrl = resolvedUrl,
+                manifestBody = manifestBody,
+                descriptor = aniyomiDescriptor
+            )
+        }
         val parsed = jsonParser.parseRepositoryManifest(
             rawInputUrl = rawInput.trim(),
             resolvedUrl = resolvedUrl,
@@ -171,6 +192,69 @@ class ExtensionRepositoryImpl @Inject constructor(
             return syncCloudStreamMegaRepos(parsed.childRepoUrls)
         }
         return syncParsedRepo(parsed)
+    }
+
+    private suspend fun importAniyomiRepoFromStreamScreen(
+        rawInput: String,
+        resolvedUrl: String,
+        manifestBody: String,
+        descriptor: AniyomiRepoParser.IndexDescriptor?
+    ): RepoConfig {
+        val parsed: ParsedAniyomiRepo = if (descriptor != null) {
+            var resolved: ParsedAniyomiRepo? = null
+            var lastErr: Throwable? = null
+            for (candidateUrl in descriptor.candidateUrls) {
+                val normalized = urlResolver.rewriteGitHostUrl(candidateUrl)
+                val attempt = runCatching {
+                    val (candUrl, candBytes) = urlResolver.fetchBytes(normalized)
+                    aniyomiRepoParser.parseBytes(rawInput, candUrl, candBytes)
+                }
+                attempt.onSuccess { p ->
+                    val repo = if (!descriptor.displayName.isNullOrBlank() &&
+                        (p.repo.name.isBlank() || p.repo.name.equals("Extension Repository", ignoreCase = true))
+                    ) {
+                        p.repo.copy(name = descriptor.displayName)
+                    } else {
+                        p.repo
+                    }
+                    resolved = p.copy(repo = repo)
+                }.onFailure { err -> lastErr = err }
+                if (resolved != null) break
+            }
+            resolved ?: throw (lastErr ?: IllegalArgumentException("Could not load Aniyomi index_v2 manifest from $resolvedUrl"))
+        } else {
+            aniyomiRepoParser.parse(rawInput, resolvedUrl, manifestBody)
+        }
+
+        mangaRepoDao.upsert(parsed.repo.toEntity())
+        val existingEntities = mangaExtensionDao.getByRepo(parsed.repo.id)
+        val existingById = existingEntities.associateBy { it.id }
+        val merged = parsed.extensions.map { ext ->
+            val old = existingById[ext.id]
+            if (old != null) {
+                ext.copy(
+                    localApkPath = old.localApkPath,
+                    isEnabled = old.isEnabled,
+                    installState = runCatching { MangaExtensionInstallState.valueOf(old.installState) }
+                        .getOrDefault(ext.installState)
+                )
+            } else {
+                ext
+            }
+        }
+        mangaExtensionDao.upsertAllInTransaction(merged.map { it.toEntity(json) })
+        val now = System.currentTimeMillis()
+        return RepoConfig(
+            id = parsed.repo.id,
+            url = rawInput,
+            resolvedUrl = parsed.repo.resolvedUrl,
+            name = "${parsed.repo.name} (${merged.size} Aniyomi ext. • Manga/Novel tab)",
+            description = parsed.repo.description,
+            type = RepoType.ANYMEX,
+            addedAtEpochMs = now,
+            lastCheckedEpochMs = now,
+            isHealthy = true
+        )
     }
 
     private suspend fun syncCloudStreamMegaDatabase(): RepoConfig {

@@ -12,6 +12,7 @@ import com.kestrel.data.local.toDomain
 import com.kestrel.data.local.toEntity
 import com.kestrel.data.preferences.AppPreferences
 import com.kestrel.data.remote.AniyomiRepoParser
+import com.kestrel.data.remote.ParsedAniyomiRepo
 import com.kestrel.data.remote.RepoUrlResolver
 import com.kestrel.domain.model.DownloadedChapterManifest
 import com.kestrel.domain.model.MangaBrowseMode
@@ -317,7 +318,34 @@ class MangaRepositoryImpl @Inject constructor(
             }
         } else {
             val (resolvedUrl, rawBytes) = urlResolver.fetchBytes(trimmed)
-            repoParser.parseBytes(trimmed, resolvedUrl, rawBytes)
+            val descriptor = runCatching {
+                repoParser.extractIndexDescriptor(rawBytes.decodeToString(), resolvedUrl)
+            }.getOrNull()
+            if (descriptor != null) {
+                var parsedFromDescriptor: ParsedAniyomiRepo? = null
+                var lastErr: Throwable? = null
+                for (candidateUrl in descriptor.candidateUrls) {
+                    val normalizedCandidate = urlResolver.rewriteGitHostUrl(candidateUrl)
+                    val attempt = runCatching {
+                        val (candResolved, candBytes) = urlResolver.fetchBytes(normalizedCandidate)
+                        repoParser.parseBytes(trimmed, candResolved, candBytes)
+                    }
+                    attempt.onSuccess { p ->
+                        val namedRepo = if (!descriptor.displayName.isNullOrBlank() &&
+                            (p.repo.name.isBlank() || p.repo.name.equals("Extension Repository", ignoreCase = true))
+                        ) {
+                            p.repo.copy(name = descriptor.displayName)
+                        } else {
+                            p.repo
+                        }
+                        parsedFromDescriptor = p.copy(repo = namedRepo)
+                    }.onFailure { err -> lastErr = err }
+                    if (parsedFromDescriptor != null) break
+                }
+                parsedFromDescriptor ?: throw (lastErr ?: IllegalArgumentException("Could not load Aniyomi index_v2 manifest from $resolvedUrl"))
+            } else {
+                repoParser.parseBytes(trimmed, resolvedUrl, rawBytes)
+            }
         }
         mangaRepoDao.upsert(parsed.repo.toEntity())
         val existingEntities = mangaExtensionDao.getByRepo(parsed.repo.id)

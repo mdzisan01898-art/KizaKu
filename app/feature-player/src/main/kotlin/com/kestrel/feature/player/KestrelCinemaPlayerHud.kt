@@ -222,10 +222,10 @@ fun KestrelCinemaPlayerHud(
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0f to Color(0xBC000000),
-                        0.28f to Color(0x16000000),
-                        0.70f to Color(0x1E000000),
-                        1f to Color(0xDC000000)
+                        0f to Color(0x70282D35),
+                        0.28f to Color(0x1820242A),
+                        0.70f to Color(0x2020242A),
+                        1f to Color(0x88262B33)
                     )
                 )
                 .statusBarsPadding()

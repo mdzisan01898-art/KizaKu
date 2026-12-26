@@ -1335,7 +1335,31 @@ class SettingsViewModel @Inject constructor(
     // ==================== MULTI-SERVER & PLAYER ====================
 
     fun setSearchAllInstalled(enabled: Boolean) {
-        updateSettings { it.copy(searchAllInstalled = enabled) }
+        updateSettings { s ->
+            if (enabled) {
+                s.copy(searchAllInstalled = true)
+            } else {
+                // Turning OFF "Search all installed" strictly scopes searches back to the
+                // current origin provider unless the user explicitly enables families below.
+                s.copy(
+                    searchAllInstalled = false,
+                    searchEveryNuvio = false,
+                    searchEveryStremio = false,
+                    searchEveryCloudStream = false,
+                    searchEveryVega = false,
+                    searchEveryZangetsu = false,
+                    searchEverySkyStream = false,
+                    searchEveryHikari = false,
+                    selectedNuvioIds = emptySet(),
+                    selectedStremioIds = emptySet(),
+                    selectedCloudStreamIds = emptySet(),
+                    selectedVegaIds = emptySet(),
+                    selectedZangetsuIds = emptySet(),
+                    selectedSkyStreamIds = emptySet(),
+                    selectedHikariIds = emptySet()
+                )
+            }
+        }
     }
 
     fun setSearchEvery(repoType: RepoType, enabled: Boolean) {

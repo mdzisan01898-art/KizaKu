@@ -123,17 +123,19 @@ class PlayerViewModel @Inject constructor(
                     failedSourceIds.clear()
                     failedSourceUrls.clear()
                     userManuallySelectedSource = false
-                    lastAutoSelectedEpisodeKey = null
+                    // Only run initial auto-selection on the very first session emission for this
+                    // episode if multiple streams are already present. Never yank an already-playing
+                    // stream to a different server 3-5s later when background search results arrive.
+                    lastAutoSelectedEpisodeKey = if (s != null) epKey else null
                     _uiState.update { it.copy(session = s, skipSegments = emptyList()) }
                     if (s != null) {
                         loadSkipSegments(s)
-                        maybeAutoSelectPreferredSource(s, epKey)
+                        if (s.links.streams.size > 1) {
+                            maybeAutoSelectPreferredSource(s, epKey)
+                        }
                     }
                 } else {
                     _uiState.update { it.copy(session = s) }
-                    if (s != null && !userManuallySelectedSource && lastAutoSelectedEpisodeKey != epKey && s.links.streams.size > 1) {
-                        maybeAutoSelectPreferredSource(s, epKey)
-                    }
                 }
             }
         }
@@ -322,8 +324,11 @@ class PlayerViewModel @Inject constructor(
         val session = _uiState.value.session ?: return null
         failedSourceIds.add(session.selectedSource.id)
         failedSourceUrls.add(session.selectedSource.url)
-        val next = session.links.streams.firstOrNull {
-            it.id !in failedSourceIds && it.url !in failedSourceUrls
+        val next = session.links.streams.firstOrNull { candidate ->
+            candidate.id !in failedSourceIds &&
+                candidate.url !in failedSourceUrls &&
+                candidate.url.isNotBlank() &&
+                !(candidate.isTorrent && !candidate.url.startsWith("http", ignoreCase = true))
         } ?: return null
         playbackSessionManager.updateSession { current ->
             current.copy(

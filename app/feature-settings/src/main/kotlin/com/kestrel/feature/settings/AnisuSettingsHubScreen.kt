@@ -291,7 +291,67 @@ fun AnisuSettingsHubScreen(
     novelCount: Int = 0
 ) {
     var page by remember(initialRoute) { mutableStateOf(initialRoute) }
+    var searchOpen by remember { mutableStateOf(false) }
     var studioTargetSlot by remember { mutableStateOf(PlayerIconSlot.PLAY) }
+    val ctx = LocalContext.current
+    var recentSettingKeys by remember { mutableStateOf(ModernRecentSettingsStore.load(ctx)) }
+
+    val modernSearchCatalog = remember {
+        listOf(
+            ModernSettingsSearchItem("theme", "Theme & colors", "Appearance", "theme dark light accent color swatch amoled", AuraSettingsRoute.THEME),
+            ModernSettingsSearchItem("appearance", "Appearance", "Settings", "appearance style theme nav bar blur logo", AuraSettingsRoute.APPEARANCE),
+            ModernSettingsSearchItem("app_ui_style", "App UI Style", "Appearance", "details landscape portrait player style", AuraSettingsRoute.APP_UI_STYLE),
+            ModernSettingsSearchItem("nav_bar", "Navigation bar", "Appearance", "dock nav bar opacity blur auto hide", AuraSettingsRoute.NAV_BAR),
+            ModernSettingsSearchItem("frosted_blur", "Frosted blur", "Appearance", "glass intensity sheen rim", AuraSettingsRoute.FROSTED_BLUR),
+            ModernSettingsSearchItem("layout", "Layout & mode", "Appearance", "layout device mode hero height ui studio", AuraSettingsRoute.LAYOUT),
+            ModernSettingsSearchItem("app_logo", "Custom app logo", "Appearance", "icon logo launcher gallery", AuraSettingsRoute.APP_LOGO),
+            ModernSettingsSearchItem("chroma_sky", "Chroma & Sky Studio", "Appearance", "backdrop sky dusk oled ambience", AuraSettingsRoute.CHROMA_SKY),
+            ModernSettingsSearchItem("dock_forge", "Dock & Interface Forge", "Appearance", "tabs iptv music extensions dock", AuraSettingsRoute.DOCK_FORGE),
+            ModernSettingsSearchItem("poster_tuner", "Poster Frame Tuner", "Appearance", "poster card scale aspect ratio ratings", AuraSettingsRoute.POSTER_FRAME_TUNER),
+            ModernSettingsSearchItem("detail_stage", "Detail Stage Designer", "Appearance", "details screen section order tabs", AuraSettingsRoute.DETAIL_STAGE_DESIGNER),
+            ModernSettingsSearchItem("subtitles", "Subtitles", "Appearance", "captions text size color background", AuraSettingsRoute.SUBTITLES),
+            ModernSettingsSearchItem("player_look", "Player Look", "Appearance", "seekbar skip duration orientation", AuraSettingsRoute.PLAYER_LOOK),
+            ModernSettingsSearchItem("language", "Language", "Appearance", "locale title language english", AuraSettingsRoute.LANGUAGE),
+            ModernSettingsSearchItem("home_layout", "Home layout", "Settings", "home rows order streaming bars", AuraSettingsRoute.HOME_LAYOUT),
+            ModernSettingsSearchItem("playback", "Playback & Player", "Settings", "sources quality audio gestures speed", AuraSettingsRoute.PLAYBACK),
+            ModernSettingsSearchItem("server_search", "Server Search & Timeouts", "Playback & Player", "multi server search all providers timeout", AuraSettingsRoute.SERVER_SEARCH),
+            ModernSettingsSearchItem("cinema_console", "Cinema Console", "Playback & Player", "gestures captions decoder hw sw", AuraSettingsRoute.CINEMA_CONSOLE),
+            ModernSettingsSearchItem("reading_studio", "Reading Studio", "Playback & Player", "manga novel flow touch grid tts", AuraSettingsRoute.READING_STUDIO),
+            ModernSettingsSearchItem("player_customizer", "Icon Lab & Player UI", "Playback & Player", "overlay buttons vector icons hud scale", AuraSettingsRoute.PLAYER_CUSTOMIZER),
+            ModernSettingsSearchItem("hud_studio", "Playback HUD Studio", "Playback & Player", "hud presets json skins smart skip", AuraSettingsRoute.PLAYBACK_HUD_STUDIO),
+            ModernSettingsSearchItem("watch_party", "Watch Party", "Playback & Player", "friends sync room code chat", AuraSettingsRoute.WATCH_PARTY),
+            ModernSettingsSearchItem("music_eq", "Music Equalizer & 8D Audio", "Settings", "eq 10 band dolby dirac reverb", AuraSettingsRoute.MUSIC_EQUALIZER),
+            ModernSettingsSearchItem("integrations", "Integrations & accounts", "Settings", "anilist mal tmdb trakt simkl omdb login", AuraSettingsRoute.INTEGRATIONS_AUTH),
+            ModernSettingsSearchItem("ai_curator", "AI Curator", "Settings", "smart picks discovery assistant gemini openai", AuraSettingsRoute.AI_CURATOR),
+            ModernSettingsSearchItem("extensions", "Extensions & Repositories", "Settings", "repos stream plugins cloudstream nuvio stremio", AuraSettingsRoute.EXTENSIONS_HUB),
+            ModernSettingsSearchItem("repo_installs", "Stream Repositories", "Extensions & Repositories", "add repo install plugins cloudstream nuvio vega", AuraSettingsRoute.REPO_INSTALLS),
+            ModernSettingsSearchItem("browse_repo", "Browse Repositories", "Extensions & Repositories", "discover github find repo", AuraSettingsRoute.BROWSE_REPOSITORY),
+            ModernSettingsSearchItem("stremio_addons", "Stremio Addons", "Extensions & Repositories", "stremio manifest addon", AuraSettingsRoute.STREMIO_ADDONS),
+            ModernSettingsSearchItem("manga_novel_hub", "Manga & Novel Repositories", "Extensions & Repositories", "aniyomi mihon yuzono keiyoushi komikku suwatte aidoku legado", AuraSettingsRoute.MANGA_NOVEL_HUB),
+            ModernSettingsSearchItem("scraper", "Universal Scraper", "Extensions & Repositories", "website custom source adblock", AuraSettingsRoute.UNIVERSAL_SCRAPER),
+            ModernSettingsSearchItem("home_servers", "Home Servers", "Extensions & Repositories", "jellyfin emby plex komga kavita webdav", AuraSettingsRoute.HOME_SERVERS),
+            ModernSettingsSearchItem("kestrel_plug", "KestrelPlug Visual Packs", "Extensions & Repositories", "liquid glass packs", AuraSettingsRoute.KESTREL_PLUG),
+            ModernSettingsSearchItem("content_catalog", "Content & Catalog", "Settings", "episode metadata unified library adult blocker", AuraSettingsRoute.CONTENT_CATALOG),
+            ModernSettingsSearchItem("downloads", "Downloads", "Settings", "parallel queues hls wifi guard", AuraSettingsRoute.DOWNLOADS),
+            ModernSettingsSearchItem("net_shield", "Net Shield", "Settings", "doh dns proxy socks5 http user agent", AuraSettingsRoute.NET_SHIELD),
+            ModernSettingsSearchItem("community", "Kizaku Community", "Settings", "badges shop circle picks", AuraSettingsRoute.KIZAKU_COMMUNITY),
+            ModernSettingsSearchItem("updates", "Updates & Commits", "Settings", "github commits changelog download", AuraSettingsRoute.UPDATES),
+            ModernSettingsSearchItem("system", "System", "Settings", "logs diagnostics", AuraSettingsRoute.SYSTEM),
+            ModernSettingsSearchItem("backup", "Backup & Restore", "Settings", "export import gist sync history", AuraSettingsRoute.BACKUP),
+            ModernSettingsSearchItem("license", "License & attribution", "Settings", "open source credits", AuraSettingsRoute.LICENSE),
+            ModernSettingsSearchItem("about", "About", "Settings", "version links info", AuraSettingsRoute.ABOUT)
+        )
+    }
+
+    val openSearch: () -> Unit = { searchOpen = true }
+    val navigateWithHistory: (AuraSettingsRoute) -> Unit = { dest ->
+        val match = modernSearchCatalog.firstOrNull { it.target == dest }
+        if (match != null) {
+            ModernRecentSettingsStore.record(ctx, match.key)
+            recentSettingKeys = ModernRecentSettingsStore.load(ctx)
+        }
+        page = dest
+    }
 
     val isLight = KestrelTheme.colors.isLightTheme
     val accent = if (isLight && settings.colorSwatch == AnisuColorSwatch.WHITE) {
@@ -356,11 +416,34 @@ fun AnisuSettingsHubScreen(
 
     // System hardware / gesture back ALWAYS stays inside Settings hierarchy!
     BackHandler(enabled = true) {
-        navigateUp()
+        if (searchOpen) {
+            searchOpen = false
+        } else {
+            navigateUp()
+        }
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
-        AtelierBackdropLayer(settings = settings)
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(ModernSettingsPalette.Background)
+    ) {
+        if (searchOpen) {
+            ModernSettingsSearchScreen(
+                items = modernSearchCatalog,
+                recentKeys = recentSettingKeys,
+                onBack = { searchOpen = false },
+                onSelect = { item ->
+                    ModernRecentSettingsStore.record(ctx, item.key)
+                    recentSettingKeys = ModernRecentSettingsStore.load(ctx)
+                    searchOpen = false
+                    page = item.target
+                }
+            )
+        } else {
+            if (page != AuraSettingsRoute.ROOT && page != AuraSettingsRoute.APPEARANCE) {
+                AtelierBackdropLayer(settings = settings)
+            }
 
         CompositionLocalProvider(
             LocalAuraDesignSettings provides settings,
@@ -384,7 +467,8 @@ fun AnisuSettingsHubScreen(
                     accent = accent,
                     onAccent = onAccent,
                     onBack = onBack,
-                    onNavigate = { page = it }
+                    onSearch = openSearch,
+                    onNavigate = navigateWithHistory
                 )
 
                 AuraSettingsRoute.CHROMA_SKY -> ChromaBackdropAtelierPage(
@@ -467,7 +551,8 @@ fun AnisuSettingsHubScreen(
                     settings = settings,
                     accent = accent,
                     onBack = ::navigateUp,
-                    onNavigate = { page = it },
+                    onSearch = openSearch,
+                    onNavigate = navigateWithHistory,
                     onResetAll = {
                         onUpdateSettings {
                             it.copy(
@@ -964,6 +1049,7 @@ fun AnisuSettingsHubScreen(
             }
             }
         }
+        }
     }
 }
 
@@ -1024,231 +1110,161 @@ private fun SettingsRootContent(
     accent: Color,
     onAccent: Color,
     onBack: () -> Unit,
+    onSearch: () -> Unit,
     onNavigate: (AuraSettingsRoute) -> Unit
 ) {
     WithoutPlatformOverscroll {
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 76.dp, start = 16.dp, end = 16.dp, bottom = 112.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
-            flingBehavior = rememberKestrelFling(1.24f)
+            modifier = Modifier
+                .fillMaxSize()
+                .background(ModernSettingsPalette.Background)
+                .statusBarsPadding(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 108.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            flingBehavior = rememberKestrelFling(1.2f)
         ) {
-        item {
-            SettingsSectionLabel("ACCOUNT & INTEGRATIONS")
-            AnisuFrostedCard(blurSettings = settings.frostedBlur, modifier = Modifier.fillMaxWidth()) {
-                Column {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onNavigate(AuraSettingsRoute.INTEGRATIONS_AUTH) }
-                            .padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(KestrelTheme.colors.surfaceLow),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Outlined.Person, null, tint = KestrelTheme.colors.textSecondary)
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = connectedAccountSummary ?: "Not connected",
-                                color = KestrelTheme.colors.textPrimary,
-                                fontSize = 15.5.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = "AniList, MAL, TMDB, Trakt, Simkl & OMDb",
-                                color = KestrelTheme.colors.textSecondary,
-                                fontSize = 12.5.sp
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(accent)
-                                .padding(horizontal = 16.dp, vertical = 9.dp)
-                        ) {
-                            Text("Connect", color = onAccent, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsNavRow(
+            item(key = "modern_topbar") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ModernSettingsTopBar(onBack = onBack, onSearch = onSearch)
+                    ModernSettingsLargeTitle("Settings")
+                }
+            }
+
+            item(key = "modern_theme_banner") {
+                ModernThemeBannerCard(onClick = { onNavigate(AuraSettingsRoute.THEME) })
+            }
+
+            // Primary customization & playback group
+            item(key = "modern_group_core") {
+                ModernSettingsGroupCard {
+                    ModernSettingsRow(
+                        icon = Icons.Outlined.Tune,
+                        iconTint = ModernSettingsPalette.Green,
+                        title = "Appearance",
+                        showDivider = true,
+                        onClick = { onNavigate(AuraSettingsRoute.APPEARANCE) }
+                    )
+                    ModernSettingsRow(
+                        icon = Icons.Outlined.ViewAgenda,
+                        iconTint = ModernSettingsPalette.Blue,
+                        title = "Home layout",
+                        showDivider = true,
+                        onClick = { onNavigate(AuraSettingsRoute.HOME_LAYOUT) }
+                    )
+                    ModernSettingsRow(
+                        icon = Icons.Outlined.PlayCircleOutline,
+                        iconTint = ModernSettingsPalette.Yellow,
+                        title = "Playback & player",
+                        showDivider = true,
+                        onClick = { onNavigate(AuraSettingsRoute.PLAYBACK) }
+                    )
+                    ModernSettingsRow(
+                        icon = Icons.Outlined.GraphicEq,
+                        iconTint = ModernSettingsPalette.Purple,
+                        title = "Music equalizer",
+                        showDivider = true,
+                        onClick = { onNavigate(AuraSettingsRoute.MUSIC_EQUALIZER) }
+                    )
+                    ModernSettingsRow(
+                        icon = Icons.Outlined.Person,
+                        iconTint = ModernSettingsPalette.Blue,
+                        title = connectedAccountSummary ?: "Integrations & accounts",
+                        showDivider = true,
+                        onClick = { onNavigate(AuraSettingsRoute.INTEGRATIONS_AUTH) }
+                    )
+                    ModernSettingsRow(
                         icon = Icons.Outlined.AutoAwesome,
+                        iconTint = ModernSettingsPalette.Coral,
                         title = "AI Curator",
-                        subtitle = "Smart picks & personalized discovery assistant",
-                        accent = accent,
+                        showDivider = false,
                         onClick = { onNavigate(AuraSettingsRoute.AI_CURATOR) }
                     )
                 }
             }
-        }
 
-        item {
-            SettingsSectionLabel("PERSONALIZATION")
-            AnisuFrostedCard(blurSettings = settings.frostedBlur, modifier = Modifier.fillMaxWidth()) {
-                Column {
-                    SettingsNavRow(
-                        icon = Icons.Outlined.Palette,
-                        title = "Appearance",
-                        subtitle = "Theme, Chroma sky backdrop, dock & poster studios, detail stage & layout",
-                        accent = accent,
-                        onClick = { onNavigate(AuraSettingsRoute.APPEARANCE) }
-                    )
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsNavRow(
-                        icon = Icons.Outlined.ViewAgenda,
-                        title = "Home layout",
-                        subtitle = "Order, streaming bars & visibility of home rows",
-                        accent = accent,
-                        onClick = { onNavigate(AuraSettingsRoute.HOME_LAYOUT) }
-                    )
-                }
-            }
-        }
-
-        item {
-            SettingsSectionLabel("PLAYER & AUDIO")
-            AnisuFrostedCard(blurSettings = settings.frostedBlur, modifier = Modifier.fillMaxWidth()) {
-                Column {
-                    SettingsNavRow(
-                        icon = Icons.Outlined.PlayCircleOutline,
-                        title = "Playback & Player",
-                        subtitle = "Sources, quality, audio, gestures, Playback HUD studio, servers & Watch Party",
-                        accent = accent,
-                        onClick = { onNavigate(AuraSettingsRoute.PLAYBACK) }
-                    )
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsNavRow(
-                        icon = Icons.Outlined.GraphicEq,
-                        title = "Music Equalizer & 8D Audio",
-                        subtitle = "10-band EQ, AutoEq headphone curves, Dolby, Dirac & reverb",
-                        accent = accent,
-                        onClick = { onNavigate(AuraSettingsRoute.MUSIC_EQUALIZER) }
-                    )
-                }
-            }
-        }
-
-        item {
-            SettingsSectionLabel("CONTENT & SOURCES")
-            AnisuFrostedCard(blurSettings = settings.frostedBlur, modifier = Modifier.fillMaxWidth()) {
-                Column {
-                    SettingsNavRow(
+            // Sources, downloads & network group
+            item(key = "modern_group_sources") {
+                ModernSettingsGroupCard {
+                    ModernSettingsRow(
                         icon = Icons.Outlined.Extension,
-                        title = "Extensions & Repositories",
-                        subtitle = if (repoCount >= 0 && mangaRepoCount >= 0) {
-                            "$repoCount stream repos · $mangaRepoCount manga/novel repos · Browse & Scrapers"
-                        } else {
-                            "Stream repos, manga & novel sources, browse & scrapers"
-                        },
-                        accent = accent,
+                        iconTint = ModernSettingsPalette.Coral,
+                        title = "Extensions & repos",
+                        showDivider = true,
                         onClick = { onNavigate(AuraSettingsRoute.EXTENSIONS_HUB) }
                     )
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsNavRow(
+                    ModernSettingsRow(
                         icon = Icons.Outlined.Language,
-                        title = "Content & Catalog",
-                        subtitle = "Language, Episode Metadata priority, Unified Library, Adult Blocker & Home Lists",
-                        accent = accent,
+                        iconTint = ModernSettingsPalette.Purple,
+                        title = "Content & catalog",
+                        showDivider = true,
                         onClick = { onNavigate(AuraSettingsRoute.CONTENT_CATALOG) }
                     )
-                }
-            }
-        }
-
-        item {
-            SettingsSectionLabel("DOWNLOADS, NETWORK & COMMUNITY")
-            AnisuFrostedCard(blurSettings = settings.frostedBlur, modifier = Modifier.fillMaxWidth()) {
-                Column {
-                    SettingsNavRow(
+                    ModernSettingsRow(
                         icon = Icons.Outlined.Download,
-                        title = "Download",
-                        subtitle = "Parallel queues, HLS stream segments, Wi-Fi guard & active downloads",
-                        accent = accent,
+                        iconTint = ModernSettingsPalette.Green,
+                        title = "Downloads",
+                        showDivider = true,
                         onClick = { onNavigate(AuraSettingsRoute.DOWNLOADS) }
                     )
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsNavRow(
+                    ModernSettingsRow(
                         icon = Icons.Outlined.Dns,
+                        iconTint = ModernSettingsPalette.Blue,
                         title = "Net Shield",
-                        subtitle = "DoH encrypted DNS, SOCKS5/HTTP proxy, User-Agent & connection diagnostics",
-                        accent = accent,
+                        showDivider = true,
                         onClick = { onNavigate(AuraSettingsRoute.NET_SHIELD) }
                     )
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsNavRow(
+                    ModernSettingsRow(
                         icon = Icons.Outlined.Group,
-                        title = "Kizaku Community",
-                        subtitle = "User badges, Badge Shop, Circle Picks, standings & community options",
-                        accent = accent,
+                        iconTint = ModernSettingsPalette.Orange,
+                        title = "Community",
+                        showDivider = false,
                         onClick = { onNavigate(AuraSettingsRoute.KIZAKU_COMMUNITY) }
                     )
                 }
             }
-        }
 
-        item {
-            SettingsSectionLabel("APP")
-            AnisuFrostedCard(blurSettings = settings.frostedBlur, modifier = Modifier.fillMaxWidth()) {
-                Column {
-                    SettingsNavRow(
+            // System, updates & info group
+            item(key = "modern_group_app") {
+                ModernSettingsGroupCard {
+                    ModernSettingsRow(
                         icon = Icons.Outlined.SystemUpdate,
-                        title = "Updates & Commits",
-                        subtitle = "GitHub commits, changelog & download counter",
-                        accent = accent,
+                        iconTint = ModernSettingsPalette.Green,
+                        title = "Updates & commits",
+                        showDivider = true,
                         onClick = { onNavigate(AuraSettingsRoute.UPDATES) }
                     )
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsNavRow(
+                    ModernSettingsRow(
                         icon = Icons.Outlined.SettingsApplications,
+                        iconTint = ModernSettingsPalette.Teal,
                         title = "System",
-                        subtitle = "Logs and diagnostics",
-                        accent = accent,
+                        showDivider = true,
                         onClick = { onNavigate(AuraSettingsRoute.SYSTEM) }
                     )
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsNavRow(
+                    ModernSettingsRow(
                         icon = Icons.Outlined.Backup,
-                        title = "Backup & Restore",
-                        subtitle = "Export/import history, enabled settings, installed repos & GitHub Gist sync",
-                        accent = accent,
+                        iconTint = ModernSettingsPalette.Blue,
+                        title = "Backup & restore",
+                        showDivider = true,
                         onClick = { onNavigate(AuraSettingsRoute.BACKUP) }
                     )
-                }
-            }
-        }
-
-        item {
-            SettingsSectionLabel("INFO")
-            AnisuFrostedCard(blurSettings = settings.frostedBlur, modifier = Modifier.fillMaxWidth()) {
-                Column {
-                    SettingsNavRow(
+                    ModernSettingsRow(
                         icon = Icons.Outlined.Info,
-                        title = "License and attribution",
-                        subtitle = "Credits and open-source licenses",
-                        accent = accent,
+                        iconTint = ModernSettingsPalette.Pink,
+                        title = "License & attribution",
+                        showDivider = true,
                         onClick = { onNavigate(AuraSettingsRoute.LICENSE) }
                     )
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsNavRow(
+                    ModernSettingsRow(
                         icon = Icons.Outlined.Info,
+                        iconTint = ModernSettingsPalette.Yellow,
                         title = "About",
-                        subtitle = "Kizaku Aura Glass version & links",
-                        accent = accent,
+                        showDivider = false,
                         onClick = { onNavigate(AuraSettingsRoute.ABOUT) }
                     )
                 }
             }
         }
-        }
     }
-
-    AnisuFrostedTopBar(title = "Settings", onBack = onBack, blurSettings = settings.frostedBlur)
 }
 
 @Composable
@@ -1542,153 +1558,145 @@ private fun AppearanceMenuContent(
     settings: AnisuUiRedesignSettings,
     accent: Color,
     onBack: () -> Unit,
+    onSearch: () -> Unit,
     onNavigate: (AuraSettingsRoute) -> Unit,
     onResetAll: () -> Unit
 ) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 76.dp, start = 16.dp, end = 16.dp, bottom = 112.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        item {
-            SettingsSectionLabel("LOOK & EFFECTS")
-            AnisuFrostedCard(blurSettings = settings.frostedBlur, modifier = Modifier.fillMaxWidth()) {
-                Column {
-                    SettingsNavRow(
-                        icon = Icons.Outlined.Folder,
-                        title = "App UI Style",
-                        subtitle = "New detail pages, landscape & portrait players",
-                        accent = accent,
-                        onClick = { onNavigate(AuraSettingsRoute.APP_UI_STYLE) }
-                    )
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsNavRow(
+    WithoutPlatformOverscroll {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(ModernSettingsPalette.Background)
+                .statusBarsPadding(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 108.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            item(key = "app_topbar") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ModernSettingsTopBar(onBack = onBack, onSearch = onSearch)
+                    ModernSettingsLargeTitle("Appearance")
+                }
+            }
+
+            item(key = "app_group_main") {
+                ModernSettingsGroupCard {
+                    ModernSettingsRow(
                         icon = Icons.Outlined.ColorLens,
-                        title = "Theme & Background Effects",
-                        subtitle = "${settings.colorSwatch.displayName} · ${settings.backgroundAnimation.displayName}",
-                        accent = accent,
+                        iconTint = ModernSettingsPalette.Orange,
+                        title = "Theme & colors",
+                        showDivider = true,
                         onClick = { onNavigate(AuraSettingsRoute.THEME) }
                     )
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsNavRow(
+                    ModernSettingsRow(
+                        icon = Icons.Outlined.Folder,
+                        iconTint = ModernSettingsPalette.Green,
+                        title = "App UI Style",
+                        showDivider = true,
+                        onClick = { onNavigate(AuraSettingsRoute.APP_UI_STYLE) }
+                    )
+                    ModernSettingsRow(
                         icon = Icons.Outlined.Tune,
+                        iconTint = ModernSettingsPalette.Purple,
                         title = "Navigation bar",
-                        subtitle = "Glass physics bar shape, opacity, blur & auto-hide",
-                        accent = accent,
+                        showDivider = true,
                         onClick = { onNavigate(AuraSettingsRoute.NAV_BAR) }
                     )
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsNavRow(
-                        icon = Icons.Outlined.BlurOn,
-                        title = "Frosted blur",
-                        subtitle = "Fine-tune glass intensity, specular sheen & rim",
-                        accent = accent,
-                        onClick = { onNavigate(AuraSettingsRoute.FROSTED_BLUR) }
-                    )
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsNavRow(
-                        icon = Icons.Outlined.ViewCarousel,
-                        title = "Layout & Interface Mode",
-                        subtitle = "Aura Glass (Default), device mode, hero height & UI Studio",
-                        accent = accent,
-                        onClick = { onNavigate(AuraSettingsRoute.LAYOUT) }
-                    )
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsNavRow(
+                    ModernSettingsRow(
                         icon = Icons.Outlined.PhotoLibrary,
-                        title = "Custom App Logo",
-                        subtitle = if (settings.customAppLogoPath != null) "Custom gallery logo active" else "Pick any image from your gallery as launcher logo",
-                        accent = accent,
+                        iconTint = ModernSettingsPalette.Yellow,
+                        title = "Custom app logo",
+                        showDivider = true,
                         onClick = { onNavigate(AuraSettingsRoute.APP_LOGO) }
                     )
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsNavRow(
+                    ModernSettingsRow(
+                        icon = Icons.Outlined.BlurOn,
+                        iconTint = ModernSettingsPalette.Blue,
+                        title = "Glass & motion",
+                        showDivider = true,
+                        onClick = { onNavigate(AuraSettingsRoute.FROSTED_BLUR) }
+                    )
+                    ModernSettingsRow(
+                        icon = Icons.Outlined.ViewCarousel,
+                        iconTint = ModernSettingsPalette.Teal,
+                        title = "Layout & mode",
+                        showDivider = false,
+                        onClick = { onNavigate(AuraSettingsRoute.LAYOUT) }
+                    )
+                }
+            }
+
+            item(key = "app_group_studios") {
+                ModernSettingsGroupCard {
+                    ModernSettingsRow(
                         icon = Icons.Outlined.Explore,
+                        iconTint = ModernSettingsPalette.Purple,
                         title = "Chroma & Sky Studio",
-                        subtitle = "Atmospheric dusk sky artwork, frosted contrast & OLED ambience",
-                        accent = accent,
+                        showDivider = true,
                         onClick = { onNavigate(AuraSettingsRoute.CHROMA_SKY) }
                     )
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsNavRow(
+                    ModernSettingsRow(
                         icon = Icons.Outlined.Tune,
+                        iconTint = ModernSettingsPalette.Cyan,
                         title = "Dock & Interface Forge",
-                        subtitle = "Enable Extensions, IPTV & Music tabs in nav dock, corner curves & motion",
-                        accent = accent,
+                        showDivider = true,
                         onClick = { onNavigate(AuraSettingsRoute.DOCK_FORGE) }
                     )
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsNavRow(
+                    ModernSettingsRow(
                         icon = Icons.Outlined.ViewCarousel,
+                        iconTint = ModernSettingsPalette.Orange,
                         title = "Poster Frame Tuner",
-                        subtitle = "Live Provider preview, card presets, scale, aspect ratios & ratings",
-                        accent = accent,
+                        showDivider = true,
                         onClick = { onNavigate(AuraSettingsRoute.POSTER_FRAME_TUNER) }
                     )
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsNavRow(
+                    ModernSettingsRow(
                         icon = Icons.Outlined.DashboardCustomize,
+                        iconTint = ModernSettingsPalette.Pink,
                         title = "Detail Stage Designer",
-                        subtitle = "Live Details screen editor, section order, tabs & backdrop blur",
-                        accent = accent,
+                        showDivider = false,
                         onClick = { onNavigate(AuraSettingsRoute.DETAIL_STAGE_DESIGNER) }
                     )
                 }
             }
-        }
 
-        item {
-            SettingsSectionLabel("MEDIA")
-            AnisuFrostedCard(blurSettings = settings.frostedBlur, modifier = Modifier.fillMaxWidth()) {
-                Column {
-                    SettingsNavRow(
+            item(key = "app_group_media") {
+                ModernSettingsGroupCard {
+                    ModernSettingsRow(
                         icon = Icons.Outlined.Subtitles,
+                        iconTint = ModernSettingsPalette.Yellow,
                         title = "Subtitles",
-                        subtitle = "Text size, colours, background and default toggle",
-                        accent = accent,
+                        showDivider = true,
                         onClick = { onNavigate(AuraSettingsRoute.SUBTITLES) }
                     )
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsNavRow(
+                    ModernSettingsRow(
                         icon = Icons.Outlined.SmartDisplay,
+                        iconTint = ModernSettingsPalette.Green,
                         title = "Player Look",
-                        subtitle = "Seekbar style, skip duration, orientation & Player Studio",
-                        accent = accent,
+                        showDivider = true,
                         onClick = { onNavigate(AuraSettingsRoute.PLAYER_LOOK) }
                     )
-                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
-                    SettingsNavRow(
+                    ModernSettingsRow(
                         icon = Icons.Outlined.Language,
+                        iconTint = ModernSettingsPalette.Blue,
                         title = "Language",
-                        subtitle = "App locale & title language (${settings.titleLanguage.displayName})",
-                        accent = accent,
+                        showDivider = false,
                         onClick = { onNavigate(AuraSettingsRoute.LANGUAGE) }
                     )
                 }
             }
-        }
 
-        item {
-            AnisuFrostedCard(blurSettings = settings.frostedBlur, modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onResetAll)
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Outlined.RestartAlt, null, tint = Color(0xFFF43F5E), modifier = Modifier.size(22.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text("Reset all appearance", color = Color(0xFFF43F5E), fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Return theme, effects, blur and navigation bar to defaults", color = KestrelTheme.colors.textSecondary, fontSize = 12.5.sp)
-                    }
+            item(key = "app_group_reset") {
+                ModernSettingsGroupCard {
+                    ModernSettingsRow(
+                        icon = Icons.Outlined.RestartAlt,
+                        iconTint = Color(0xFFF43F5E),
+                        title = "Reset all appearance",
+                        showDivider = false,
+                        onClick = onResetAll
+                    )
                 }
             }
         }
     }
-
-    AnisuFrostedTopBar(title = "Appearance", onBack = onBack, blurSettings = settings.frostedBlur)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -3456,10 +3464,53 @@ private fun ServerSearchSettingsContent(
                 Column {
                     SettingsToggleRow(
                         title = "Search all installed extensions",
-                        subtitle = "Query all active providers in parallel when resolving streams",
+                        subtitle = if (srv.searchAllInstalled) {
+                            "Querying every active provider across all ecosystems"
+                        } else {
+                            "Off — only searching the current provider unless families below are enabled"
+                        },
                         checked = srv.searchAllInstalled,
                         accent = accent,
                         onCheckedChange = settingsViewModel::setSearchAllInstalled
+                    )
+                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
+                    SettingsToggleRow(
+                        title = "Search every CloudStream",
+                        subtitle = "Include all enabled CloudStream providers",
+                        checked = srv.searchAllInstalled || srv.searchEveryCloudStream,
+                        accent = accent,
+                        onCheckedChange = { if (!srv.searchAllInstalled) settingsViewModel.setSearchEvery(RepoType.CLOUDSTREAM, it) }
+                    )
+                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
+                    SettingsToggleRow(
+                        title = "Search every Nuvio",
+                        subtitle = "Include all enabled Nuvio providers",
+                        checked = srv.searchAllInstalled || srv.searchEveryNuvio,
+                        accent = accent,
+                        onCheckedChange = { if (!srv.searchAllInstalled) settingsViewModel.setSearchEvery(RepoType.NUVIO, it) }
+                    )
+                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
+                    SettingsToggleRow(
+                        title = "Search every Stremio",
+                        subtitle = "Include all enabled Stremio addons",
+                        checked = srv.searchAllInstalled || srv.searchEveryStremio,
+                        accent = accent,
+                        onCheckedChange = { if (!srv.searchAllInstalled) settingsViewModel.setSearchEvery(RepoType.STREMIO, it) }
+                    )
+                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
+                    SettingsToggleRow(
+                        title = "Search every Vega / Zangetsu / SkyStream / Hikari",
+                        subtitle = "Include other JS script ecosystems when searching",
+                        checked = srv.searchAllInstalled || srv.searchEveryVega || srv.searchEveryZangetsu || srv.searchEverySkyStream || srv.searchEveryHikari,
+                        accent = accent,
+                        onCheckedChange = { enabled ->
+                            if (!srv.searchAllInstalled) {
+                                settingsViewModel.setSearchEvery(RepoType.VEGA, enabled)
+                                settingsViewModel.setSearchEvery(RepoType.ZANGETSU, enabled)
+                                settingsViewModel.setSearchEvery(RepoType.SKYSTREAM, enabled)
+                                settingsViewModel.setSearchEvery(RepoType.HIKARI, enabled)
+                            }
+                        }
                     )
                     HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
                     SettingsToggleRow(
