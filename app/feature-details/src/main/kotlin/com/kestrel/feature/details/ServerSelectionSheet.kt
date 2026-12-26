@@ -153,7 +153,14 @@ internal fun ServerSelectionSheet(
     var draftQuery by remember(queryOptions.customQuery) { mutableStateOf(queryOptions.customQuery) }
 
     val providerPool = remember(allKnownProviders, providers) {
-        if (allKnownProviders.isNotEmpty()) allKnownProviders else providers
+        val base = if (allKnownProviders.isNotEmpty()) allKnownProviders else providers
+        base.sortedWith(
+            compareByDescending<ProviderServerProgress> { it.streams.isNotEmpty() }
+                .thenByDescending { it.streams.size }
+                .thenByDescending { it.isFetching }
+                .thenBy { !it.errorMessage.isNullOrBlank() && it.streams.isEmpty() }
+                .thenBy { it.providerName.lowercase(Locale.US) }
+        )
     }
     val activeProvider = remember(providerPool, selectedProviderId) {
         selectedProviderId?.let { id -> providerPool.firstOrNull { it.providerId == id } }
@@ -175,7 +182,7 @@ internal fun ServerSelectionSheet(
             val resFilter = queryOptions.resolution.trim()
             if (resFilter.isNotBlank() && !resFilter.equals("Any", true)) {
                 val q = src.qualityLabel
-                if (q.isNotBlank() && !q.equals(resFilter, true) && !q.contains(resFilter, true)) {
+                if (q.isNotBlank() && !matchesResolutionFilter(q, resFilter)) {
                     return@filter false
                 }
             }
@@ -751,6 +758,13 @@ internal fun ServerSelectionSheet(
                                     fontWeight = FontWeight.Bold,
                                     color = IndigoPillText
                                 )
+                            } else if (streams.isNotEmpty()) {
+                                Text(
+                                    text = "0/${streams.size} filtered",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = SeedAmber
+                                )
                             } else if (isResolving && totalCount > 0) {
                                 Text(
                                     text = "$completedCount/$totalCount",
@@ -812,6 +826,10 @@ internal fun ServerSelectionSheet(
             // 6. Release / Server Cards OR Empty State
             if (visibleStreams.isEmpty()) {
                 item(key = "empty_releases") {
+                    val matchingPoolCount = remember(streams, selectedProviderId) {
+                        if (selectedProviderId == null) streams.size
+                        else streams.count { it.providerId == selectedProviderId }
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -821,7 +839,49 @@ internal fun ServerSelectionSheet(
                             .padding(horizontal = 20.dp, vertical = 34.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (isResolving) {
+                        if (matchingPoolCount > 0) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "$matchingPoolCount release(s) hidden by active filters",
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = "Active resolution, batch, or best-release filters hid matching servers.",
+                                    fontSize = 12.sp,
+                                    color = TextSecondary
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(IndigoPillBg)
+                                        .clickable {
+                                            onUpdateQueryOptions(
+                                                {
+                                                    it.copy(
+                                                        resolution = "",
+                                                        searchBatches = false,
+                                                        bestReleases = false
+                                                    )
+                                                },
+                                                false
+                                            )
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                                ) {
+                                    Text(
+                                        text = "Show all ($matchingPoolCount)",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = IndigoPillText
+                                    )
+                                }
+                            }
+                        } else if (isResolving) {
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1395,6 +1455,20 @@ private fun SettingToggleRow(
                 uncheckedTrackColor = Color(0xFF282834)
             )
         )
+    }
+}
+
+private fun matchesResolutionFilter(qualityLabel: String, filter: String): Boolean {
+    val q = qualityLabel.lowercase(Locale.US).trim()
+    val f = filter.lowercase(Locale.US).trim()
+    if (q == f || q.contains(f)) return true
+    return when (f) {
+        "2160p" -> "2160" in q || "4k" in q || "uhd" in q
+        "1080p" -> "1080" in q || "fhd" in q || "full hd" in q
+        "720p" -> "720" in q || (q == "hd" || q.startsWith("hd "))
+        "540p" -> "540" in q || "qhd" in q
+        "480p" -> "480" in q || "sd" == q
+        else -> false
     }
 }
 

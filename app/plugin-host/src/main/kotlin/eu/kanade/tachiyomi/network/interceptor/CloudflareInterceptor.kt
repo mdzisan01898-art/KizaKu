@@ -32,6 +32,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.GZIPInputStream
 
@@ -56,6 +57,7 @@ class CloudflareInterceptor(
 
     private val handler = Handler(Looper.getMainLooper())
     private val webViewSemaphore = Semaphore(1)
+    private val webViewWaiters = AtomicInteger(0)
     private val failedHosts = ConcurrentHashMap<String, Long>()
     private val inFlightUrls = ThreadLocal.withInitial { HashSet<String>() }
 
@@ -140,16 +142,24 @@ class CloudflareInterceptor(
         val responseContentType = response.header("Content-Type").orEmpty()
         response.close()
 
+        if (webViewWaiters.incrementAndGet() > MAX_WEBVIEW_WAITERS) {
+            webViewWaiters.decrementAndGet()
+            throw IOException("Cloudflare challenge queue busy for $host")
+        }
         var acquired = false
-        val waitDeadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(WEBVIEW_WAIT_SECONDS)
-        while (System.nanoTime() < waitDeadlineNs) {
-            if (chain.call().isCanceled()) {
-                throw IOException("Canceled while waiting for Cloudflare solver")
+        try {
+            val waitDeadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(WEBVIEW_WAIT_SECONDS)
+            while (System.nanoTime() < waitDeadlineNs) {
+                if (chain.call().isCanceled()) {
+                    throw IOException("Canceled while waiting for Cloudflare solver")
+                }
+                if (webViewSemaphore.tryAcquire(1L, TimeUnit.SECONDS)) {
+                    acquired = true
+                    break
+                }
             }
-            if (webViewSemaphore.tryAcquire(1L, TimeUnit.SECONDS)) {
-                acquired = true
-                break
-            }
+        } finally {
+            webViewWaiters.decrementAndGet()
         }
         if (!acquired) {
             throw IOException("Cloudflare challenge queue busy for $host")
@@ -750,10 +760,11 @@ class CloudflareInterceptor(
             "api.aniskip.com",
             "api.introdb.app"
         )
-        private const val WEBVIEW_WAIT_SECONDS = 14L
+        private const val WEBVIEW_WAIT_SECONDS = 8L
+        private const val MAX_WEBVIEW_WAITERS = 3
         private const val CHALLENGE_TIMEOUT_SECONDS = 18L
         private const val COOKIE_POLL_MS = 450L
-        private const val FAILED_HOST_COOLDOWN_MS = 8_000L
+        private const val FAILED_HOST_COOLDOWN_MS = 30_000L
         private val CHALLENGE_MARKERS = listOf(
             "cf-browser-verification",
             "cf_chl_opt",

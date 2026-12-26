@@ -21,6 +21,9 @@ import com.kestrel.pluginhost.torrent.KestrelTorrentStreamingEngine
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -156,19 +159,21 @@ class StremioAdapter(
             if (!supportsCatalog()) return@execute emptyList()
             val headers = customHeaders()
             val skipOffset = ((page - 1).coerceAtLeast(0)) * PAGE_SIZE
-            val browsable = manifest.catalogs.filter { !it.isSearchOnly() }.take(20)
+            val browsable = manifest.catalogs.filter { !it.isSearchOnly() }
 
             data class CatalogRequest(
                 val catalog: StremioCatalogDescriptor,
-                val genre: String? = null
+                val genre: String? = null,
+                val skip: Int? = null
             )
 
             // Prioritize all base catalogs BEFORE genre-expanded rows so free-tier
             // hosts (e.g., Render addons like 7Shows) never drop base rows under load.
+            // Paginate large catalog/genre sets in slices of MAX_REQUESTS_PER_PAGE so
+            // addons with 20+ catalogs or genres expose every row across pages.
             val baseRequests = mutableListOf<CatalogRequest>()
             val genreRequests = mutableListOf<CatalogRequest>()
             for (catalog in browsable) {
-                if (page > 1 && !catalog.supportsSkip()) continue
                 val genres = catalog.declaredGenres()
                 if (catalog.requiresGenre()) {
                     genres.take(MAX_GENRE_ROWS_PER_CATALOG).forEach { g ->
@@ -176,7 +181,7 @@ class StremioAdapter(
                     }
                 } else {
                     baseRequests += CatalogRequest(catalog, genre = null)
-                    if (page == 1 && browsable.size <= 6 && genres.isNotEmpty()) {
+                    if (genres.isNotEmpty()) {
                         genres.take(MAX_GENRE_ROWS_PER_CATALOG).forEach { g ->
                             genreRequests += CatalogRequest(catalog, genre = g)
                         }
@@ -184,42 +189,75 @@ class StremioAdapter(
                 }
             }
 
-            val requests = (baseRequests + genreRequests).take(20)
+            val allPlan = baseRequests + genreRequests
+            if (allPlan.isEmpty()) return@execute emptyList()
+
+            val safePage = page.coerceAtLeast(1)
+            val hasMoreSlices = allPlan.size > MAX_REQUESTS_PER_PAGE
+            val requests = if (hasMoreSlices) {
+                val startIndex = (safePage - 1) * MAX_REQUESTS_PER_PAGE
+                if (startIndex < allPlan.size) {
+                    allPlan.drop(startIndex).take(MAX_REQUESTS_PER_PAGE)
+                } else {
+                    val wrapPage = ((startIndex - allPlan.size) / MAX_REQUESTS_PER_PAGE) + 2
+                    val wrapSkip = ((wrapPage - 1).coerceAtLeast(0)) * PAGE_SIZE
+                    baseRequests
+                        .filter { it.catalog.supportsSkip() }
+                        .take(MAX_REQUESTS_PER_PAGE)
+                        .map { it.copy(skip = wrapSkip) }
+                }
+            } else {
+                val skipToUse = if (skipOffset > 0) skipOffset else null
+                allPlan
+                    .filter { safePage == 1 || (it.genre == null && it.catalog.supportsSkip()) }
+                    .map { it.copy(skip = skipToUse) }
+            }
             if (requests.isEmpty()) return@execute emptyList()
 
-            coroutineScope {
-                requests.map { req ->
-                    async {
-                        val res = runCatching {
-                            client.fetchCatalog(
-                                baseUrl = baseUrl,
-                                type = req.catalog.type,
-                                catalogId = req.catalog.id,
-                                genre = req.genre,
-                                skip = if (skipOffset > 0) skipOffset else null,
-                                customHeaders = headers
-                            )
-                        }.getOrNull()
-                        val items = res?.metas.orEmpty().map { meta ->
-                            mapMetaPreview(meta, forcedGenre = req.genre)
+            val semaphore = Semaphore(MAX_CONCURRENT_CATALOG_REQUESTS)
+            val results = arrayOfNulls<CatalogRow>(requests.size)
+            withTimeoutOrNull(34_000L) {
+                coroutineScope {
+                    requests.mapIndexed { idx, req ->
+                        async {
+                            semaphore.withPermit {
+                                val res = withTimeoutOrNull(14_000L) {
+                                    runCatching {
+                                        client.fetchCatalog(
+                                            baseUrl = baseUrl,
+                                            type = req.catalog.type,
+                                            catalogId = req.catalog.id,
+                                            genre = req.genre,
+                                            skip = req.skip,
+                                            customHeaders = headers
+                                        )
+                                    }.getOrNull()
+                                }
+                                val items = res?.metas.orEmpty().map { meta ->
+                                    mapMetaPreview(meta, forcedGenre = req.genre)
+                                }
+                                if (items.isNotEmpty()) {
+                                    val baseTitle = req.catalog.name.ifBlank { "${req.catalog.type} • ${req.catalog.id}" }
+                                    val rowTitle = if (!req.genre.isNullOrBlank()) {
+                                        "$baseTitle • ${req.genre}"
+                                    } else {
+                                        baseTitle
+                                    }
+                                    results[idx] = CatalogRow(
+                                        id = stableId("$providerId:${req.catalog.type}:${req.catalog.id}:${req.genre.orEmpty()}"),
+                                        providerId = providerId,
+                                        providerName = name,
+                                        title = rowTitle,
+                                        items = items,
+                                        hasNextPage = hasMoreSlices || (req.catalog.supportsSkip() && items.size >= 20)
+                                    )
+                                }
+                            }
                         }
-                        val baseTitle = req.catalog.name.ifBlank { "${req.catalog.type} • ${req.catalog.id}" }
-                        val rowTitle = if (!req.genre.isNullOrBlank()) {
-                            "$baseTitle • ${req.genre}"
-                        } else {
-                            baseTitle
-                        }
-                        CatalogRow(
-                            id = stableId("$providerId:${req.catalog.type}:${req.catalog.id}:${req.genre.orEmpty()}"),
-                            providerId = providerId,
-                            providerName = name,
-                            title = rowTitle,
-                            items = items,
-                            hasNextPage = req.catalog.supportsSkip() && items.size >= 20
-                        )
-                    }
-                }.awaitAll().filter { it.items.isNotEmpty() }
+                    }.awaitAll()
+                }
             }
+            results.filterNotNull()
         }
 
     private suspend fun fetchCinemetaFallbackCatalog(page: Int): List<CatalogRow> = coroutineScope {
@@ -843,7 +881,9 @@ class StremioAdapter(
     companion object {
         private const val CINEMETA_BASE_URL = "https://v3-cinemeta.strem.io"
         private const val PAGE_SIZE = 50
-        private const val MAX_GENRE_ROWS_PER_CATALOG = 2
+        private const val MAX_GENRE_ROWS_PER_CATALOG = 24
+        private const val MAX_REQUESTS_PER_PAGE = 24
+        private const val MAX_CONCURRENT_CATALOG_REQUESTS = 6
         private val SKIP_RESOURCE_NAMES = listOf("skip", "skip-times", "segments", "aniskip", "intro")
     }
 }

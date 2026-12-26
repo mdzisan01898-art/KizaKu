@@ -467,11 +467,11 @@ class HikariAdapter(
     companion object {
         private const val MEDIA_PREFIX = "hikari://media/"
         private const val EPISODE_PREFIX = "hikari://ep/"
-        private const val MAX_CATALOGS_PER_HOME_BATCH = 6
+        private const val MAX_CATALOGS_PER_HOME_BATCH = 24
         private const val MAX_ITEMS_PER_CATALOG_ROW = 50
         private const val MAX_CONCURRENT_CATALOGS = 6
         private const val PER_CATALOG_TIMEOUT_MS = 18_000L
-        private const val CATALOG_SOFT_BUDGET_MS = 30_000L
+        private const val CATALOG_SOFT_BUDGET_MS = 36_000L
         private const val CATALOG_SANDBOX_TIMEOUT_MS = 48_000L
     }
 }

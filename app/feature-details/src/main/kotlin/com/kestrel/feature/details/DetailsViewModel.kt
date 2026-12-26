@@ -419,10 +419,14 @@ class DetailsViewModel @Inject constructor(
         autoPlayedInCurrentSearch = false
 
         val episodeChanged = _uiState.value.resolvingEpisode?.id != targetEpisode?.id
-        val effectiveQueryOptions = overrideQueryOptions ?: if (episodeChanged) {
-            ServerQueryOptions()
-        } else {
-            _uiState.value.serverQueryOptions
+        val effectiveQueryOptions = when {
+            overrideQueryOptions != null -> overrideQueryOptions
+            episodeChanged -> ServerQueryOptions()
+            !forceShowSheet -> _uiState.value.serverQueryOptions.copy(
+                searchAcrossProviders = true,
+                targetProviderId = null
+            )
+            else -> _uiState.value.serverQueryOptions
         }
 
         val dataUrl = targetEpisode?.dataUrl
@@ -684,16 +688,26 @@ class DetailsViewModel @Inject constructor(
                 selectedStreamId = null
             )
         }
-        // If the provider hasn't been fetched yet or has 0 streams with different options, trigger targeted search
-        val existingStreams = _uiState.value.resolvedLinks?.streams.orEmpty()
+        // Do not cancel an in-flight multi-provider search when the user inspects "All Providers"
+        // or a provider that is still actively fetching. Only run a targeted search once idle or
+        // when the chosen provider already finished empty.
+        val stateNow = _uiState.value
+        val existingStreams = stateNow.resolvedLinks?.streams.orEmpty()
         val hasStreamsForSelection = if (providerId == null) {
             existingStreams.isNotEmpty()
         } else {
             existingStreams.any { it.providerId == providerId }
         }
-        if (!hasStreamsForSelection || provider?.isFetching == false && provider.streams.isEmpty()) {
+        val shouldTriggerTargeted = when {
+            providerId == null -> !stateNow.isResolvingLinks && !hasStreamsForSelection
+            provider?.isFetching == true -> false
+            !hasStreamsForSelection -> true
+            provider != null && !provider.isFetching && provider.streams.isEmpty() -> true
+            else -> false
+        }
+        if (shouldTriggerTargeted) {
             resolveForPlay(
-                episode = _uiState.value.resolvingEpisode,
+                episode = stateNow.resolvingEpisode,
                 forceOriginOnly = lastOnlyOriginProvider,
                 forceShowSheet = true,
                 overrideQueryOptions = nextOpts

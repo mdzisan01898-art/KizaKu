@@ -23,10 +23,12 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 
 class VegaAdapter(
@@ -80,44 +82,60 @@ class VegaAdapter(
                 listOf("Latest" to "")
             }
 
-            val semaphore = Semaphore(2)
+            val batchEntries = if (entries.size > MAX_CATALOGS_PER_HOME_BATCH) {
+                val startIndex = (safePage - 1) * MAX_CATALOGS_PER_HOME_BATCH
+                if (startIndex >= entries.size) emptyList()
+                else entries.drop(startIndex).take(MAX_CATALOGS_PER_HOME_BATCH)
+            } else {
+                entries
+            }
+            if (batchEntries.isEmpty()) return@execute emptyList()
+
+            val catalogPage = if (entries.size > MAX_CATALOGS_PER_HOME_BATCH) 1 else safePage
+            val semaphore = Semaphore(4)
             val firstError = AtomicReference<String?>(catErr)
-            val rows = coroutineScope {
-                entries.map { (title, filter) ->
-                    async {
-                        semaphore.withPermit {
-                            val out = try {
-                                engine.getPosts(
-                                    pluginId = pluginId,
-                                    bundle = bundle,
-                                    filter = filter,
-                                    page = safePage
-                                )
-                            } catch (ce: CancellationException) {
-                                throw ce
-                            } catch (t: Throwable) {
-                                firstError.compareAndSet(null, t.message ?: "getPosts failed")
-                                null
-                            } ?: return@withPermit null
+            val completedByIndex = ConcurrentHashMap<Int, CatalogRow>()
+            withTimeoutOrNull(38_000L) {
+                coroutineScope {
+                    batchEntries.mapIndexed { index, (title, filter) ->
+                        async {
+                            semaphore.withPermit {
+                                val out = withTimeoutOrNull(15_000L) {
+                                    try {
+                                        engine.getPosts(
+                                            pluginId = pluginId,
+                                            bundle = bundle,
+                                            filter = filter,
+                                            page = catalogPage
+                                        )
+                                    } catch (ce: CancellationException) {
+                                        throw ce
+                                    } catch (t: Throwable) {
+                                        firstError.compareAndSet(null, t.message ?: "getPosts failed")
+                                        null
+                                    }
+                                } ?: return@withPermit
 
-                            val rowErr = out.optString("error").takeIf { it.isNotBlank() }
-                            if (rowErr != null) firstError.compareAndSet(null, rowErr)
+                                val rowErr = out.optString("error").takeIf { it.isNotBlank() }
+                                if (rowErr != null) firstError.compareAndSet(null, rowErr)
 
-                            val posts = parsePosts(out.optJSONArray("posts"))
-                            if (posts.isEmpty()) null else {
-                                CatalogRow(
-                                    id = stableId("$providerId:$filter:$safePage"),
-                                    providerId = providerId,
-                                    providerName = name,
-                                    title = title,
-                                    items = posts,
-                                    hasNextPage = posts.size >= 8
-                                )
+                                val posts = parsePosts(out.optJSONArray("posts"))
+                                if (posts.isNotEmpty()) {
+                                    completedByIndex[index] = CatalogRow(
+                                        id = stableId("$providerId:$filter:$safePage:$index"),
+                                        providerId = providerId,
+                                        providerName = name,
+                                        title = title,
+                                        items = posts,
+                                        hasNextPage = posts.size >= 8 || entries.size > MAX_CATALOGS_PER_HOME_BATCH
+                                    )
+                                }
                             }
                         }
-                    }
-                }.awaitAll().filterNotNull()
+                    }.awaitAll()
+                }
             }
+            val rows = batchEntries.indices.mapNotNull { completedByIndex[it] }
             if (rows.isEmpty() && !firstError.get().isNullOrBlank()) {
                 error(firstError.get()!!)
             }
@@ -561,6 +579,7 @@ class VegaAdapter(
         private const val SINGLE_PREFIX = "vega://one/"
         private const val MULTI_PREFIX = "vega://multi/"
         private const val MAX_IFRAME_RESOLVES = 2
+        private const val MAX_CATALOGS_PER_HOME_BATCH = 24
         private val VIDEO_CAPTURE_REGEX = Regex(
             """\.(m3u8|mpd|mp4|mkv|webm)(\?|$|#)|/hls/|master\.txt""",
             RegexOption.IGNORE_CASE

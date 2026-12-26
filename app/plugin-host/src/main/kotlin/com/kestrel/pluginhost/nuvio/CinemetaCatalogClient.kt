@@ -75,7 +75,8 @@ data class CinemetaMetaDetail(
 
 data class ResolvedExternalIds(
     val tmdbId: String? = null,
-    val imdbId: String? = null
+    val imdbId: String? = null,
+    val resolvedAsMovie: Boolean? = null
 )
 
 enum class NuvioNiche {
@@ -610,6 +611,7 @@ class CinemetaCatalogClient @Inject constructor(
             if (!cached.tmdbId.isNullOrBlank() && !cached.imdbId.isNullOrBlank()) return cached
         }
 
+        var resolvedAsMovie: Boolean? = null
         // 1. Run fast TMDB API + Cinemeta lookups in parallel so Nuvio & Stremio providers start promptly
         if ((imdbId == null || tmdbId == null) && cleanTitle.isNotBlank()) {
             coroutineScope {
@@ -632,22 +634,59 @@ class CinemetaCatalogClient @Inject constructor(
                 val fastTmdb = tmdbDeferred?.await()
                 if (tmdbId == null && !fastTmdb.isNullOrBlank()) {
                     tmdbId = fastTmdb
+                    resolvedAsMovie = isMovie
                 }
                 if (cmMatch != null) {
                     if (imdbId == null) {
                         imdbId = cmMatch.id.takeIf { it.startsWith("tt", ignoreCase = true) }
+                        if (imdbId != null && resolvedAsMovie == null) {
+                            resolvedAsMovie = cmMatch.type.equals("movie", ignoreCase = true)
+                        }
                     }
                     if (tmdbId == null) {
                         tmdbId = cmMatch.moviedbId?.takeIf { it.all(Char::isDigit) }
                     }
                 }
             }
+            // Fallback when a movie (e.g. wrapped as "Episode 1" by a provider) or TV show was
+            // queried under the wrong media kind: only accept an exact normalized title match.
+            if (tmdbId == null && imdbId == null) {
+                val altIsMovie = !isMovie
+                val normTarget = normalizeTitle(cleanTitle)
+                if (normTarget.length >= 3) {
+                    val altCm = kotlinx.coroutines.withTimeoutOrNull(4_500L) {
+                        runCatching { findBestCinemetaMatch(cleanTitle, year, altIsMovie) }.getOrNull()
+                    }
+                    val altCmYear = altCm?.releaseInfo?.take(4)?.toIntOrNull()
+                    val altExact = altCm != null &&
+                        normalizeTitle(altCm.name) == normTarget &&
+                        altCm.type.equals(if (altIsMovie) "movie" else "series", ignoreCase = true) &&
+                        (year == null || altCmYear == null || kotlin.math.abs(year - altCmYear) <= 1)
+                    if (altExact && altCm != null) {
+                        imdbId = altCm.id.takeIf { it.startsWith("tt", ignoreCase = true) }
+                        tmdbId = altCm.moviedbId?.takeIf { it.all(Char::isDigit) }
+                        resolvedAsMovie = altIsMovie
+                    } else if (!effectiveTmdbKey.isNullOrBlank()) {
+                        val altTmdb = kotlinx.coroutines.withTimeoutOrNull(4_500L) {
+                            runCatching {
+                                searchTmdbApiByTitle(cleanTitle, year, altIsMovie, effectiveTmdbKey, requireExactTitle = true)
+                            }.getOrNull()
+                        }
+                        if (!altTmdb.isNullOrBlank()) {
+                            tmdbId = altTmdb
+                            resolvedAsMovie = altIsMovie
+                        }
+                    }
+                }
+            }
             if (imdbId == null) {
                 imdbId = kotlinx.coroutines.withTimeoutOrNull(5_000L) {
-                    runCatching { searchImdbSuggestionId(cleanTitle, year, isMovie) }.getOrNull()
+                    runCatching { searchImdbSuggestionId(cleanTitle, year, resolvedAsMovie ?: isMovie) }.getOrNull()
                 }
             }
         }
+
+        val effectiveIsMovie = resolvedAsMovie ?: isMovie
 
         // 2. If we have an IMDb ID (or title) and still need numeric TMDB ID
         if (tmdbId == null && imdbId != null) {
@@ -655,7 +694,7 @@ class CinemetaCatalogClient @Inject constructor(
                 imdbId = imdbId,
                 title = cleanTitle,
                 year = year,
-                isMovie = isMovie,
+                isMovie = effectiveIsMovie,
                 tmdbApiKey = effectiveTmdbKey
             )
         }
@@ -663,7 +702,7 @@ class CinemetaCatalogClient @Inject constructor(
         // 3. Fallback: TMDB web search by title (+ year) without requiring an API key
         if (tmdbId == null && cleanTitle.isNotBlank()) {
             tmdbId = kotlinx.coroutines.withTimeoutOrNull(6_000L) {
-                runCatching { searchTmdbWebByTitle(cleanTitle, year, isMovie) }.getOrNull()
+                runCatching { searchTmdbWebByTitle(cleanTitle, year, effectiveIsMovie) }.getOrNull()
             }
         }
 
@@ -675,14 +714,18 @@ class CinemetaCatalogClient @Inject constructor(
                         tmdbId = tmdbId,
                         title = cleanTitle,
                         year = year,
-                        isMovie = isMovie,
+                        isMovie = effectiveIsMovie,
                         tmdbApiKey = effectiveTmdbKey
                     )
                 }.getOrNull()
             }
         }
 
-        val resolved = ResolvedExternalIds(tmdbId = tmdbId, imdbId = imdbId)
+        val resolved = ResolvedExternalIds(
+            tmdbId = tmdbId,
+            imdbId = imdbId,
+            resolvedAsMovie = resolvedAsMovie
+        )
         if (tmdbId != null || imdbId != null) {
             externalIdCache[cacheKey] = resolved
         }
@@ -767,7 +810,13 @@ class CinemetaCatalogClient @Inject constructor(
         return firstObj.primitiveStr("id")?.takeIf { it.all(Char::isDigit) }
     }
 
-    private suspend fun searchTmdbApiByTitle(title: String, year: Int?, isMovie: Boolean, apiKey: String): String? {
+    private suspend fun searchTmdbApiByTitle(
+        title: String,
+        year: Int?,
+        isMovie: Boolean,
+        apiKey: String,
+        requireExactTitle: Boolean = false
+    ): String? {
         val kind = if (isMovie) "movie" else "tv"
         val yearParam = if (year != null) {
             if (isMovie) "&year=$year" else "&first_air_date_year=$year"
@@ -789,6 +838,10 @@ class CinemetaCatalogClient @Inject constructor(
                 val candTitle = obj.str("title") ?: obj.str("name") ?: obj.str("original_title") ?: obj.str("original_name").orEmpty()
                 val candYear = (obj.str("release_date") ?: obj.str("first_air_date"))?.take(4)?.toIntOrNull()
                 val normCand = normalizeTitle(candTitle)
+                if (requireExactTitle) {
+                    if (normCand != normTarget) continue
+                    if (year != null && candYear != null && kotlin.math.abs(year - candYear) > 1) continue
+                }
                 var score = 0
                 if (normCand == normTarget) score += 100
                 else if (normCand.contains(normTarget) || normTarget.contains(normCand)) score += 50
@@ -802,8 +855,10 @@ class CinemetaCatalogClient @Inject constructor(
                 }
             }
             if (bestId != null && bestScore >= 50) return bestId
-            val firstId = (arr.firstOrNull() as? JsonObject)?.primitiveStr("id")?.takeIf { it.all(Char::isDigit) }
-            if (firstId != null) return firstId
+            if (!requireExactTitle) {
+                val firstId = (arr.firstOrNull() as? JsonObject)?.primitiveStr("id")?.takeIf { it.all(Char::isDigit) }
+                if (firstId != null) return firstId
+            }
         }
         return null
     }

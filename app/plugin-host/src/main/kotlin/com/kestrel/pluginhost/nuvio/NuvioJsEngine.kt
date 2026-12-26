@@ -1700,7 +1700,7 @@ class NuvioJsEngine @Inject constructor(
         private const val MAX_BODY_BYTES = 2_500_000L
         private const val MAX_NODE_TEXT_CHARS = 65_536
         private const val MAX_NODE_HTML_CHARS = 512_000
-        private const val MAX_INTERACTIVE_VMS = 6
+        private const val MAX_INTERACTIVE_VMS = 8
         private const val MAX_BACKGROUND_VMS = 5
         private const val MAX_PREPARED_SCRIPTS = 32
         private const val MAX_NODES = 12_000

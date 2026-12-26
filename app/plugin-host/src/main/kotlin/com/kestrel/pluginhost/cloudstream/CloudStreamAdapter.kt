@@ -61,7 +61,7 @@ class CloudStreamAdapter(
     override suspend fun getCatalog(page: Int): Result<List<CatalogRow>> =
         sandbox.execute(
             pluginId = pluginId,
-            timeoutMs = maxOf(api.getMainPageTimeoutMs ?: 0L, 36_000L),
+            timeoutMs = maxOf(api.getMainPageTimeoutMs ?: 0L, 42_000L),
             maxRetries = 0
         ) {
             if (!api.hasMainPage) return@execute emptyList()
@@ -88,7 +88,7 @@ class CloudStreamAdapter(
 
             val sectionErrors = Collections.synchronizedList(mutableListOf<Throwable>())
             val completedByIndex = ConcurrentHashMap<Int, List<CatalogRow>>()
-            val sectionSemaphore = Semaphore(4)
+            val sectionSemaphore = Semaphore(6)
 
             withTimeoutOrNull(CATALOG_SOFT_BUDGET_MS) {
                 coroutineScope {
@@ -163,10 +163,10 @@ class CloudStreamAdapter(
         }
 
     companion object {
-        private const val MAX_SECTIONS_PER_HOME_BATCH = 8
+        private const val MAX_SECTIONS_PER_HOME_BATCH = 24
         private const val MAX_ITEMS_PER_CATALOG_ROW = 50
-        private const val MAX_ROWS_PER_PROVIDER_CALL = 18
-        private const val CATALOG_SOFT_BUDGET_MS = 26_000L
+        private const val MAX_ROWS_PER_PROVIDER_CALL = 48
+        private const val CATALOG_SOFT_BUDGET_MS = 34_000L
     }
 
     override suspend fun search(query: String, page: Int): Result<List<MediaSummary>> =

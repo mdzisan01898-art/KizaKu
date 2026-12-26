@@ -1281,8 +1281,8 @@ class HomeViewModel @Inject constructor(
         const val HOME_CATALOG_CACHE_FILE = "home_catalog_cache_v1.json"
         const val MAX_SNAPSHOT_ROWS = 16
         const val MAX_SNAPSHOT_ITEMS_PER_ROW = 20
-        const val MAX_CACHED_ROWS_SINGLE_PROVIDER = 24
-        const val MAX_TOTAL_CACHED_ROWS = 64
+        const val MAX_CACHED_ROWS_SINGLE_PROVIDER = 60
+        const val MAX_TOTAL_CACHED_ROWS = 120
         const val MAX_ITEMS_PER_ROW = 48
         const val MAX_ITEMS_PER_ROW_PAGINATED = 96
     }

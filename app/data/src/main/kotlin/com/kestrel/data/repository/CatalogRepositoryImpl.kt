@@ -657,28 +657,49 @@ class CatalogRepositoryImpl @Inject constructor(
                     selected[provider.providerId] = provider
                 }
             }
-            selected.values.sortedWith(
+            val groupedByType = LinkedHashMap<RepoType, ArrayDeque<SourceProvider>>()
+            val typeOrder = listOf(
+                RepoType.NUVIO,
+                RepoType.STREMIO,
+                RepoType.CLOUDSTREAM,
+                RepoType.HIKARI,
+                RepoType.SKYSTREAM,
+                RepoType.VEGA,
+                RepoType.ZANGETSU,
+                RepoType.ANYMEX,
+                RepoType.HOME_SERVER,
+                RepoType.ECHO,
+                RepoType.SEANIME,
+                RepoType.LEGADO
+            )
+            val orderedRaw = selected.values.sortedWith(
                 compareBy<SourceProvider>(
                     { it.providerId != target.originProviderId },
-                    {
-                        when (it.repoType) {
-                            RepoType.NUVIO -> 0
-                            RepoType.STREMIO -> 1
-                            RepoType.CLOUDSTREAM -> 2
-                            RepoType.HIKARI -> 3
-                            RepoType.SKYSTREAM -> 4
-                            RepoType.VEGA -> 5
-                            RepoType.ZANGETSU -> 6
-                            RepoType.ANYMEX -> 7
-                            RepoType.HOME_SERVER -> 8
-                            RepoType.ECHO -> 9
-                            RepoType.SEANIME -> 10
-                            RepoType.LEGADO -> 11
-                        }
-                    },
                     { it.name.lowercase(Locale.US) }
                 )
             )
+            val originList = mutableListOf<SourceProvider>()
+            orderedRaw.forEach { p ->
+                if (p.providerId == target.originProviderId) {
+                    originList.add(p)
+                } else {
+                    groupedByType.getOrPut(p.repoType) { ArrayDeque() }.addLast(p)
+                }
+            }
+            val interleaved = ArrayList<SourceProvider>(selected.size)
+            interleaved.addAll(originList)
+            var addedInRound = true
+            while (addedInRound) {
+                addedInRound = false
+                for (rt in typeOrder) {
+                    val queue = groupedByType[rt] ?: continue
+                    if (queue.isNotEmpty()) {
+                        interleaved.add(queue.removeFirst())
+                        addedInRound = true
+                    }
+                }
+            }
+            interleaved
         }
 
         if (candidates.isEmpty()) {
@@ -735,12 +756,15 @@ class CatalogRepositoryImpl @Inject constructor(
             it.repoType == RepoType.NUVIO || it.repoType == RepoType.STREMIO
         }
         var completedCount = 0
-        val semaphore = Semaphore(MAX_CONCURRENT_SERVER_SEARCH)
-        // Dedicated limiter for QuickJS-backed providers so slow JS scrapers never starve
-        // CloudStream, Stremio, Hikari, or Built-in providers from starting immediately.
+        // Separate non-overlapping lanes so slow QuickJS scrapers never starve CloudStream,
+        // Stremio, Hikari, or Built-in providers when 200-300+ providers are installed.
+        val httpNativeSemaphore = Semaphore(MAX_CONCURRENT_SERVER_SEARCH)
         val jsSemaphore = Semaphore(MAX_CONCURRENT_JS_SERVER_SEARCH)
+        val lastCompletionEmitAtMs = java.util.concurrent.atomic.AtomicLong(0L)
+        val completionFlushScheduled = java.util.concurrent.atomic.AtomicBoolean(false)
 
         supervisorScope {
+            val searchScope = this
             val externalIdsDeferred = if (needsIdResolution) {
                 val tmdbKey = findConfiguredTmdbKey(candidates)
                 val cleanMetaTitle = cleanSearchQueryTitle(target.title).ifBlank { target.title }
@@ -906,11 +930,11 @@ class CatalogRepositoryImpl @Inject constructor(
                         provider.repoType == RepoType.ANYMEX
                     val result = when {
                         isOrigin -> runResolve()
-                        isJsProvider -> jsSemaphore.withPermit { semaphore.withPermit { runResolve() } }
-                        else -> semaphore.withPermit { runResolve() }
+                        isJsProvider -> jsSemaphore.withPermit { runResolve() }
+                        else -> httpNativeSemaphore.withPermit { runResolve() }
                     }
 
-                    val update = stateMutex.withLock {
+                    val (shouldEmitNow, pendingSnapshot, isDone) = stateMutex.withLock {
                         completedCount++
                         val resolved = result.getOrNull()
                         val errorMsg = result.exceptionOrNull()?.message
@@ -930,9 +954,41 @@ class CatalogRepositoryImpl @Inject constructor(
                             smartSearchFilters = seanimeCaps?.smartSearchFilters.orEmpty(),
                             isTorrentProvider = seanimeCaps?.isTorrentProvider ?: false
                         )
-                        snapshot(completedCount)
+                        val done = completedCount >= candidates.size
+                        val nowMs = android.os.SystemClock.elapsedRealtime()
+                        val immediate = done ||
+                            candidates.size <= 30 ||
+                            streams.isNotEmpty() ||
+                            (nowMs - lastCompletionEmitAtMs.get()) >= MULTI_PROVIDER_EMIT_INTERVAL_MS
+                        if (immediate) {
+                            lastCompletionEmitAtMs.set(nowMs)
+                            Triple(true, snapshot(completedCount), done)
+                        } else {
+                            Triple(false, null, false)
+                        }
                     }
-                    send(update)
+                    if (shouldEmitNow && pendingSnapshot != null) {
+                        send(pendingSnapshot)
+                    } else if (!isDone && completionFlushScheduled.compareAndSet(false, true)) {
+                        searchScope.launch {
+                            try {
+                                kotlinx.coroutines.delay(MULTI_PROVIDER_EMIT_INTERVAL_MS)
+                                val flushed = stateMutex.withLock {
+                                    if (completedCount >= candidates.size) {
+                                        null
+                                    } else {
+                                        lastCompletionEmitAtMs.set(android.os.SystemClock.elapsedRealtime())
+                                        snapshot(completedCount)
+                                    }
+                                }
+                                if (flushed != null) {
+                                    send(flushed)
+                                }
+                            } finally {
+                                completionFlushScheduled.set(false)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -947,6 +1003,9 @@ class CatalogRepositoryImpl @Inject constructor(
         onStream: (StreamSource) -> Unit = {},
         onSubtitle: (SubtitleTrack) -> Unit = {}
     ): Result<ResolvedLinks> {
+        val treatAsMovie = target.mediaType == MediaType.MOVIE ||
+            (externalIds.resolvedAsMovie == true && (target.season ?: 1) <= 1 && (target.episode ?: 1) <= 1)
+
         if (provider.providerId == target.originProviderId) {
             val resolvedTmdbId = externalIds.tmdbId?.takeIf { it.isNotBlank() }
             val effectiveOriginData = if (
@@ -954,7 +1013,7 @@ class CatalogRepositoryImpl @Inject constructor(
                 target.originDataUrl.startsWith("tmdb:tt", ignoreCase = true) &&
                 resolvedTmdbId != null
             ) {
-                buildNuvioDataToken(resolvedTmdbId, target)
+                buildNuvioDataToken(resolvedTmdbId, target, forceMovie = treatAsMovie)
             } else {
                 target.originDataUrl
             }
@@ -979,7 +1038,7 @@ class CatalogRepositoryImpl @Inject constructor(
                 val idToUse = externalIds.tmdbId?.takeIf { it.isNotBlank() }
                     ?: externalIds.imdbId?.takeIf { it.isNotBlank() }
                     ?: return Result.success(ResolvedLinks())
-                val token = buildNuvioDataToken(idToUse, target)
+                val token = buildNuvioDataToken(idToUse, target, forceMovie = treatAsMovie)
                 if (!forceFresh) {
                     getCachedLinks(provider.providerId, token)?.let { return Result.success(it) }
                 }
@@ -992,7 +1051,7 @@ class CatalogRepositoryImpl @Inject constructor(
                     return Result.success(ResolvedLinks())
                 }
                 val stremioType = when {
-                    target.mediaType == MediaType.MOVIE -> "movie"
+                    treatAsMovie -> "movie"
                     target.mediaType == MediaType.ANIME && stremioAdapter?.supportsType("anime") == true -> "anime"
                     else -> "series"
                 }
@@ -1070,6 +1129,8 @@ class CatalogRepositoryImpl @Inject constructor(
                         (ep.season == null || ep.season == s) && ep.episodeNumber == e
                     } ?: if (target.season == null && target.episode == null) {
                         loaded.episodes.firstOrNull()
+                    } else if (loaded.episodes.size == 1 && (treatAsMovie || (target.episode ?: 1) <= 1)) {
+                        loaded.episodes.firstOrNull()
                     } else if (distinctSeasons <= 1) {
                         loaded.episodes.firstOrNull { ep -> ep.episodeNumber == e }
                     } else {
@@ -1077,7 +1138,7 @@ class CatalogRepositoryImpl @Inject constructor(
                     }
                     matchedEp?.dataUrl ?: return Result.success(ResolvedLinks())
                 } else {
-                    if (target.mediaType != MediaType.MOVIE && (target.season != null || target.episode != null)) {
+                    if (!treatAsMovie && target.mediaType != MediaType.MOVIE && (target.season != null || target.episode != null)) {
                         if (loaded.type == MediaType.MOVIE) return Result.success(ResolvedLinks())
                     }
                     loaded.playDataUrl ?: loaded.url
@@ -1288,8 +1349,12 @@ class CatalogRepositoryImpl @Inject constructor(
         }
     }
 
-    private fun buildNuvioDataToken(id: String, target: ServerSearchTarget): String {
-        val mediaKind = if (target.mediaType == MediaType.MOVIE) "movie" else "tv"
+    private fun buildNuvioDataToken(
+        id: String,
+        target: ServerSearchTarget,
+        forceMovie: Boolean = false
+    ): String {
+        val mediaKind = if (forceMovie || target.mediaType == MediaType.MOVIE) "movie" else "tv"
         return if (mediaKind == "tv" && target.season != null && target.episode != null) {
             "tmdb:$id:$mediaKind:${target.season}:${target.episode}"
         } else {
@@ -1361,12 +1426,14 @@ class CatalogRepositoryImpl @Inject constructor(
     private fun tokenizeTitle(raw: String): Set<String> {
         val stopWords = setOf(
             "the", "a", "an", "of", "and", "in", "on", "to", "for", "with",
-            "sub", "dub", "eng", "english", "hindi", "dual", "multi", "audio", "hd", "uhd", "fhd", "sd",
-            "4k", "2160p", "1440p", "1080p", "720p", "480p", "360p", "hdr", "hdr10", "sdr", "dv", "dolby",
-            "vision", "atmos", "webrip", "webdl", "web", "dl", "bluray", "bdrip", "brrip", "hdrip", "cam",
-            "hdcam", "telesync", "tc", "ts", "predvd", "dvdscr", "hevc", "h264", "h265", "x264", "x265",
-            "10bit", "8bit", "aac", "eac3", "ac3", "ddp", "ddp5", "dd5", "esub", "esubs", "msub", "msubs",
-            "tamil", "telugu", "malayalam", "kannada", "bengali", "punjabi", "korean", "japanese", "chinese",
+            "sub", "subbed", "dub", "dubbed", "eng", "english", "hindi", "dual", "multi", "audio",
+            "hd", "uhd", "fhd", "sd", "hq", "4k", "2160p", "1440p", "1080p", "720p", "540p", "480p", "360p",
+            "hdr", "hdr10", "sdr", "dv", "dolby", "vision", "atmos",
+            "webrip", "webdl", "web", "dl", "bluray", "bdrip", "brrip", "dvdrip", "hdrip", "cam", "camrip",
+            "hdcam", "hdts", "telesync", "telecine", "tc", "ts", "predvd", "dvdscr",
+            "hevc", "h264", "h265", "x264", "x265", "av1", "10bit", "8bit",
+            "aac", "eac3", "ac3", "ddp", "ddp5", "dd5", "esub", "esubs", "msub", "msubs",
+            "tamil", "telugu", "malayalam", "kannada", "bengali", "bangla", "punjabi", "korean", "japanese", "chinese",
             "spanish", "french", "german", "italian", "uncensored", "uncut", "unrated", "extended",
             "remastered", "imax", "proper", "repack", "org", "nf", "amzn", "dsnp", "hmax", "full",
             "movie", "series", "complete", "season", "seasons", "all", "episodes", "ova", "ona", "tv"
@@ -1418,7 +1485,7 @@ class CatalogRepositoryImpl @Inject constructor(
         .replace(Regex("""\(\d{4}\)"""), "")
         .replace(Regex("""\[[^\]]*]"""), "")
         .replace(
-            Regex("""\b(hindi|english|bengali|tamil|telugu|malayalam|kannada|punjabi|korean|japanese|dual\s*audio|multi\s*audio|sub|dub|esubs?|msubs?|4k|uhd|fhd|hd|2160p|1440p|1080p|720p|480p|360p|hdr10?|sdr|hevc|x264|x265|h264|h265|10bit|aac|eac3|ac3|ddp\d?|web-?dl|web-?rip|blu-?ray|hdrip|hdcam|cam|predvd|dvdscr|uncut|unrated|extended|remastered|imax|proper|repack)\b"""),
+            Regex("""\b(hindi|english|bengali|bangla|tamil|telugu|malayalam|kannada|punjabi|korean|japanese|chinese|dual\s*audio|multi\s*audio|subbed|dubbed|sub|dub|esubs?|msubs?|4k|uhd|fhd|hd|sd|hq|2160p|1440p|1080p|720p|540p|480p|360p|hdr10\+?|sdr|hevc|x264|x265|h\.?264|h\.?265|av1|10bit|8bit|aac|eac3|ac3|ddp\d?|web[\s._-]?dl|web[\s._-]?rip|blu[\s._-]?ray|bdrip|brrip|dvdrip|hdrip|hdts|hdcam|camrip|cam|telesync|telecine|predvd|dvdscr|uncut|unrated|extended|remastered|imax|proper|repack)\b"""),
             ""
         )
         .replace(Regex("""\b(?:19|20)\d{2}\b$"""), "")
@@ -1686,12 +1753,13 @@ class CatalogRepositoryImpl @Inject constructor(
     companion object {
         private const val MAX_CONCURRENT_PROVIDERS = 10
         private const val MAX_CONCURRENT_CATALOG_PROVIDERS = 6
-        private const val MAX_CONCURRENT_SERVER_SEARCH = 14
-        private const val MAX_CONCURRENT_JS_SERVER_SEARCH = 6
+        private const val MAX_CONCURRENT_SERVER_SEARCH = 24
+        private const val MAX_CONCURRENT_JS_SERVER_SEARCH = 8
         private const val MAX_CONCURRENT_PLUGIN_LOADS = 6
+        private const val MULTI_PROVIDER_EMIT_INTERVAL_MS = 180L
         private const val EXTERNAL_ID_RESOLUTION_TIMEOUT_MS = 12_000L
-        private const val PROVIDER_CATALOG_TIMEOUT_MS = 32_000L
-        private const val SINGLE_PROVIDER_CATALOG_TIMEOUT_MS = 42_000L
+        private const val PROVIDER_CATALOG_TIMEOUT_MS = 38_000L
+        private const val SINGLE_PROVIDER_CATALOG_TIMEOUT_MS = 48_000L
         private const val MAX_DETAILS_CACHE = 64
         private const val MAX_LINKS_CACHE = 48
         private const val DETAILS_CACHE_TTL_MS = 10L * 60L * 1000L

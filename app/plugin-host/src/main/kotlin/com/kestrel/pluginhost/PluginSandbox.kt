@@ -47,7 +47,17 @@ class PluginSandbox @Inject constructor() {
                 throw ce
             } catch (t: Throwable) {
                 lastError = t
-                val nonRetryable = t is UnknownHostException || t is SSLHandshakeException
+                val msg = t.message.orEmpty()
+                val nonRetryable = t is UnknownHostException ||
+                    t is SSLHandshakeException ||
+                    msg.contains("Cloudflare challenge queue busy", ignoreCase = true) ||
+                    msg.contains("Cloudflare protection", ignoreCase = true) ||
+                    msg.contains("HTTP 403", ignoreCase = true) ||
+                    msg.contains("HTTP 404", ignoreCase = true) ||
+                    msg.contains("HTTP 410", ignoreCase = true) ||
+                    msg.contains("HTTP 429", ignoreCase = true) ||
+                    msg.contains("HTTP 451", ignoreCase = true) ||
+                    msg.contains("Canceled", ignoreCase = true)
                 val retryable = t is IOException && !nonRetryable && attempt < maxRetries
                 if (!retryable) break
                 attempt++
