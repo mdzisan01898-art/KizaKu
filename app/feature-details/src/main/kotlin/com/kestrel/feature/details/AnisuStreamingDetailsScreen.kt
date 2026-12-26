@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -648,7 +649,7 @@ fun AnisuStreamingDetailsScreen(
                             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            items(seasons, key = { "season_$it" }) { seasonNum ->
+                            itemsIndexed(seasons, key = { idx, s -> "season_${s}_$idx" }) { _, seasonNum ->
                                 val active = seasonNum == selectedSeason
                                 Box(
                                     modifier = Modifier
@@ -691,7 +692,7 @@ fun AnisuStreamingDetailsScreen(
                         }
                     }
                 } else {
-                    items(seasonEpisodes, key = { "ep_${it.id}_${it.season}_${it.episodeNumber}" }) { ep ->
+                    itemsIndexed(seasonEpisodes, key = { idx, ep -> "ep_${ep.id}_${ep.season}_${ep.episodeNumber}_$idx" }) { _, ep ->
                         // Clean Episode Card — NO round play icon overlay on thumbnail!
                         Row(
                             modifier = Modifier
@@ -1133,7 +1134,7 @@ fun AnisuStreamingDetailsScreen(
                             contentPadding = PaddingValues(horizontal = 18.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            items(extended.relatedFranchise, key = { it.id }) { rel: RelatedMediaItem ->
+                            itemsIndexed(extended.relatedFranchise, key = { idx, rel -> "rel_${rel.id}_$idx" }) { _, rel: RelatedMediaItem ->
                                 Column(
                                     modifier = Modifier
                                         .width(126.dp)
@@ -1216,7 +1217,7 @@ fun AnisuStreamingDetailsScreen(
                                         .joinToString("")
                                         .ifBlank { "?" }
                                     val fallbackTint = Color(
-                                        listOf(0xFF334155L, 0xFF3F3F46L, 0xFF312E81L, 0xFF4C1D95L, 0xFF1E3A5FL)[abs(actor.name.hashCode()) % 5]
+                                        listOf(0xFF334155L, 0xFF3F3F46L, 0xFF312E81L, 0xFF4C1D95L, 0xFF1E3A5FL)[(actor.name.hashCode() and 0x7fffffff) % 5]
                                     )
                                     Box(
                                         modifier = Modifier
@@ -1280,7 +1281,7 @@ fun AnisuStreamingDetailsScreen(
                             contentPadding = PaddingValues(horizontal = 18.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            items(allStaff, key = { "${it.id}_${it.role}" }) { member: StaffCredit ->
+                            itemsIndexed(allStaff, key = { idx, member -> "staff_${member.id}_${member.role}_$idx" }) { _, member: StaffCredit ->
                                 Column(
                                     modifier = Modifier
                                         .width(96.dp)
@@ -1296,7 +1297,7 @@ fun AnisuStreamingDetailsScreen(
                                         .joinToString("")
                                         .ifBlank { "?" }
                                     val staffTint = Color(
-                                        listOf(0xFF1E293BL, 0xFF27272AL, 0xFF3B1D5AL, 0xFF172554L, 0xFF1F2937L)[abs(member.name.hashCode()) % 5]
+                                        listOf(0xFF1E293BL, 0xFF27272AL, 0xFF3B1D5AL, 0xFF172554L, 0xFF1F2937L)[(member.name.hashCode() and 0x7fffffff) % 5]
                                     )
                                     Box(
                                         modifier = Modifier
@@ -1359,7 +1360,7 @@ fun AnisuStreamingDetailsScreen(
                             contentPadding = PaddingValues(horizontal = 18.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            items(details.recommendations, key = { it.id }) { rec ->
+                            itemsIndexed(details.recommendations, key = { idx, rec -> "rec_${rec.id}_$idx" }) { _, rec ->
                                 Column(
                                     modifier = Modifier
                                         .width(120.dp)
@@ -1403,7 +1404,7 @@ fun AnisuStreamingDetailsScreen(
                         )
                         Spacer(Modifier.height(12.dp))
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            items(extended.studios, key = { it.id }) { studio: StudioCredit ->
+                            itemsIndexed(extended.studios, key = { idx, studio -> "studio_${studio.id}_$idx" }) { _, studio: StudioCredit ->
                                 Column(modifier = Modifier.width(106.dp)) {
                                     Box(
                                         modifier = Modifier
@@ -1575,7 +1576,7 @@ fun AnisuStreamingDetailsScreen(
                     }
                 }
             }
-            items(comments, key = { it.id }) { c ->
+            itemsIndexed(comments, key = { idx, c -> "comment_${c.id}_$idx" }) { _, c ->
                 val guildProfile = atelier.guildProfile
                 val commentVote = atelier.circleCommunity.commentVotes[c.id] ?: 0
                 val netLikes = (c.likes + commentVote).coerceAtLeast(0)
@@ -1586,7 +1587,7 @@ fun AnisuStreamingDetailsScreen(
                     if (isUserPost) {
                         guildProfile.userRole
                     } else {
-                        when (abs(c.author.hashCode()) % 4) {
+                        when ((c.author.hashCode() and 0x7fffffff) % 4) {
                             0 -> "curator"
                             1 -> "warden"
                             2 -> "lead_steward"
@@ -1598,7 +1599,7 @@ fun AnisuStreamingDetailsScreen(
                     if (isUserPost) {
                         guildProfile.equippedBadgeIds
                     } else {
-                        when (abs(c.author.hashCode()) % 3) {
+                        when ((c.author.hashCode() and 0x7fffffff) % 3) {
                             0 -> listOf("pioneer")
                             1 -> listOf("top_rank", "archivist")
                             else -> listOf("linguist")

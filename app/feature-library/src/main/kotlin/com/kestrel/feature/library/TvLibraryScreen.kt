@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.library
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -77,6 +78,17 @@ fun TvLibraryScreen(
     val filteredDownloads = remember(state.downloads, typeFilter) {
         val f = typeFilter
         if (f == null) state.downloads else state.downloads.filter { it.mediaType == f }
+    }
+    val tvDownloadGroups = remember(filteredDownloads) {
+        buildDownloadShowGroups(filteredDownloads)
+    }
+    var selectedTvGroupKey by remember { mutableStateOf<String?>(null) }
+    val activeTvGroup = remember(tvDownloadGroups, selectedTvGroupKey) {
+        val key = selectedTvGroupKey ?: return@remember null
+        tvDownloadGroups.firstOrNull { it.groupKey == key && it.isSeriesGroup }
+    }
+    BackHandler(enabled = state.selectedTab == LibraryTab.DOWNLOADS && activeTvGroup != null) {
+        selectedTvGroupKey = null
     }
 
     Column(
@@ -221,6 +233,113 @@ fun TvLibraryScreen(
                         )
                     }
                 }
+            } else if (activeTvGroup != null) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .tvFocusable(
+                                    shape = CircleShape,
+                                    focusedBorderColor = Color.White,
+                                    focusedBackground = colors.surfaceHigh,
+                                    unfocusedBackground = colors.surfaceLow,
+                                    onClick = { selectedTvGroupKey = null }
+                                )
+                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Text("← Back", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                        }
+                        Text(
+                            text = "${activeTvGroup.title} (${activeTvGroup.tasks.size} EP)",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(minSize = 180.dp * scale),
+                        contentPadding = PaddingValues(bottom = 32.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        items(activeTvGroup.tasks, key = { it.id }) { task ->
+                            val req = rememberKestrelImageRequest(task.posterUrl, emptyMap(), 360, 220)
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(130.dp * scale)
+                                        .tvFocusable(
+                                            shape = RoundedCornerShape(14.dp),
+                                            focusedScale = 1.05f,
+                                            focusedBorderColor = Color.White,
+                                            unfocusedBorderColor = colors.borderSubtle,
+                                            focusedBackground = colors.surfaceHigh,
+                                            unfocusedBackground = colors.surfaceLow,
+                                            onClick = {
+                                                if (task.status == DownloadStatus.COMPLETED) {
+                                                    onPlayOfflineDownload(task)
+                                                }
+                                            }
+                                        )
+                                ) {
+                                    if (req != null) {
+                                        AsyncImage(
+                                            model = req,
+                                            contentDescription = task.episodeLabel ?: task.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.80f))
+                                                )
+                                            )
+                                    )
+                                    LinearProgressIndicator(
+                                        progress = { task.progressFraction },
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .fillMaxWidth()
+                                            .padding(10.dp)
+                                            .height(3.dp)
+                                            .clip(CircleShape),
+                                        color = if (task.status == DownloadStatus.COMPLETED) colors.statusSuccess else colors.accent,
+                                        trackColor = Color.White.copy(alpha = 0.25f)
+                                    )
+                                }
+                                Text(
+                                    text = task.episodeLabel ?: task.title,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${task.qualityLabel} • ${task.languageLabel} • ${
+                                        if (task.status == DownloadStatus.COMPLETED) "Offline Ready"
+                                        else StreamMetadataParser.formatSpeed(task.speedBytesPerSec)
+                                    }",
+                                    fontSize = 11.sp,
+                                    color = colors.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
             } else {
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = 180.dp * scale),
@@ -229,8 +348,9 @@ fun TvLibraryScreen(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    items(filteredDownloads, key = { it.id }) { task ->
-                        val req = rememberKestrelImageRequest(task.posterUrl, emptyMap(), 360, 220)
+                    items(tvDownloadGroups, key = { it.groupKey }) { group ->
+                        val task = group.tasks.first()
+                        val req = rememberKestrelImageRequest(group.posterUrl, emptyMap(), 360, 220)
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Box(
                                 modifier = Modifier
@@ -244,7 +364,9 @@ fun TvLibraryScreen(
                                         focusedBackground = colors.surfaceHigh,
                                         unfocusedBackground = colors.surfaceLow,
                                         onClick = {
-                                            if (task.status == DownloadStatus.COMPLETED) {
+                                            if (group.isSeriesGroup) {
+                                                selectedTvGroupKey = group.groupKey
+                                            } else if (task.status == DownloadStatus.COMPLETED) {
                                                 onPlayOfflineDownload(task)
                                             }
                                         }
@@ -253,7 +375,7 @@ fun TvLibraryScreen(
                                 if (req != null) {
                                     AsyncImage(
                                         model = req,
-                                        contentDescription = task.title,
+                                        contentDescription = group.title,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()
                                     )
@@ -267,20 +389,37 @@ fun TvLibraryScreen(
                                             )
                                         )
                                 )
+                                if (group.isSeriesGroup) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(8.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(Color.Black.copy(alpha = 0.72f))
+                                            .padding(horizontal = 7.dp, vertical = 3.dp)
+                                    ) {
+                                        Text(
+                                            text = "${group.tasks.size} EP",
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
                                 LinearProgressIndicator(
-                                    progress = { task.progressFraction },
+                                    progress = { group.aggregateProgress },
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
                                         .fillMaxWidth()
                                         .padding(10.dp)
                                         .height(3.dp)
                                         .clip(CircleShape),
-                                    color = if (task.status == DownloadStatus.COMPLETED) colors.statusSuccess else colors.accent,
+                                    color = if (group.completedCount == group.tasks.size) colors.statusSuccess else colors.accent,
                                     trackColor = Color.White.copy(alpha = 0.25f)
                                 )
                             }
                             Text(
-                                text = task.title,
+                                text = group.title,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = colors.textPrimary,
@@ -288,10 +427,14 @@ fun TvLibraryScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "${task.qualityLabel} • ${task.languageLabel} • ${
-                                    if (task.status == DownloadStatus.COMPLETED) "Offline Ready"
-                                    else StreamMetadataParser.formatSpeed(task.speedBytesPerSec)
-                                }",
+                                text = if (group.isSeriesGroup) {
+                                    "${group.completedCount}/${group.tasks.size} Offline • ${StreamMetadataParser.formatBytes(group.totalBytes)}"
+                                } else {
+                                    "${task.qualityLabel} • ${task.languageLabel} • ${
+                                        if (task.status == DownloadStatus.COMPLETED) "Offline Ready"
+                                        else StreamMetadataParser.formatSpeed(task.speedBytesPerSec)
+                                    }"
+                                },
                                 fontSize = 11.sp,
                                 color = colors.textSecondary,
                                 maxLines = 1,

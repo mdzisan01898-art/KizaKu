@@ -2601,7 +2601,7 @@ private fun SourcePickerSheet(
                             onClick = { onSelectFilter(null) }
                         )
                     }
-                    items(filterProviders, key = { it.providerId }) { prov ->
+                    itemsIndexed(filterProviders, key = { idx, prov -> "fp_${prov.providerId}_$idx" }) { _, prov ->
                         val suffix = if (prov.isFetching) "…" else "${prov.streams.size}"
                         GlassChip(
                             text = "${prov.providerName} ($suffix)",
@@ -2875,7 +2875,7 @@ private fun HighSpeedDownloadSheet(
                                 onClick = { selectedQuality = null }
                             )
                         }
-                        items(availableQualities, key = { "q_$it" }) { quality ->
+                        itemsIndexed(availableQualities, key = { idx, quality -> "q_${quality}_$idx" }) { _, quality ->
                             GlassChip(
                                 text = quality,
                                 selected = selectedQuality == quality,
@@ -2905,7 +2905,7 @@ private fun HighSpeedDownloadSheet(
                                 onClick = { selectedLanguage = null }
                             )
                         }
-                        items(availableLanguages, key = { "l_$it" }) { lang ->
+                        itemsIndexed(availableLanguages, key = { idx, lang -> "l_${lang}_$idx" }) { _, lang ->
                             GlassChip(
                                 text = lang,
                                 selected = selectedLanguage == lang,
@@ -2935,7 +2935,7 @@ private fun HighSpeedDownloadSheet(
                                 onClick = { selectedProviderId = null }
                             )
                         }
-                        items(activeProviders, key = { "p_${it.providerId}" }) { prov ->
+                        itemsIndexed(activeProviders, key = { idx, prov -> "p_${prov.providerId}_$idx" }) { _, prov ->
                             val suffix = if (prov.isFetching) "…" else "${prov.streams.size}"
                             GlassChip(
                                 text = "${prov.providerName} ($suffix)",

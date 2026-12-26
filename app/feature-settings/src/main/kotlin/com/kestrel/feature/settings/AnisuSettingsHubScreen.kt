@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import com.kestrel.core.designsystem.KestrelTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -151,6 +152,8 @@ import com.kestrel.core.designsystem.rememberKestrelFling
 import com.kestrel.core.download.HighSpeedDownloadManager
 import com.kestrel.core.preferences.KestrelAtelierStore
 import com.kestrel.core.preferences.KestrelPlayerPipRuntime
+import com.kestrel.core.preferences.InternalPlayerEngine
+import com.kestrel.core.preferences.InternalPlayerEngineStore
 import com.kestrel.core.preferences.KestrelStudioConfigStore
 import com.kestrel.core.preferences.KestrelSystemDeckStore
 import com.kestrel.core.preferences.SubtitlePrefsStore
@@ -3369,6 +3372,28 @@ private fun PlaybackSettingsContent(
                     HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
                     SettingsToggleRow("Tunnelled playback", "Hardware-assisted low-latency audio/video sync", custom.tvTunnelledPlayback, accent) { v ->
                         settingsViewModel.setTvTunnelledPlayback(v)
+                    }
+                    HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
+                    val engineStore = remember(context) { InternalPlayerEngineStore.get(context) }
+                    val activeInternalEngine by engineStore.engine.collectAsStateWithLifecycle()
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Internal player engine", color = KestrelTheme.colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            activeInternalEngine.description,
+                            color = KestrelTheme.colors.textSecondary,
+                            fontSize = 12.sp
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            InternalPlayerEngine.entries.forEach { eng ->
+                                AuraChoicePill(
+                                    label = eng.displayName,
+                                    selected = activeInternalEngine == eng,
+                                    accent = accent,
+                                    onAccent = onAccent,
+                                    onClick = { engineStore.setEngine(eng) }
+                                )
+                            }
+                        }
                     }
                     HorizontalDivider(color = KestrelTheme.colors.borderSubtle)
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

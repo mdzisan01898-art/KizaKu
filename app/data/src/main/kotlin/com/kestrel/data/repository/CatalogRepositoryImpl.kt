@@ -114,6 +114,8 @@ class CatalogRepositoryImpl @Inject constructor(
         if (!force && syncedOnce) return@withContext
         syncMutex.withLock {
             if (!force && syncedOnce) return@withContext
+            // Register Universal Scraper sites (e.g. YouTube) immediately so they don't wait on slow plugin APKs.
+            runCatching { universalScraperRepository.syncActiveScrapers() }
             val allPlugins = pluginDao.getInstalledOrUpdatable().map { it.toDomain(json) }
             val activeIds = runtimeLoader.activeProviders.first().mapTo(HashSet()) { it.pluginId }
             val toLoad = mutableListOf<com.kestrel.domain.model.PluginMetadata>()

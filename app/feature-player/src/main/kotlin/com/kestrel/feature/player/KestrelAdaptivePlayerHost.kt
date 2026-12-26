@@ -99,6 +99,9 @@ fun KestrelAdaptivePlayerHost(
     onlineSubtitleContent: @Composable () -> Unit = {},
     audioTracks: List<String> = emptyList(),
     subtitleTracks: List<String> = emptyList(),
+    internalEngineLabel: String? = null,
+    isBackupEngineActive: Boolean = false,
+    onToggleInternalEngine: (() -> Unit)? = null,
     onOrientationChanged: (Boolean) -> Unit = {},
     onOverlayOpenChanged: (Boolean) -> Unit = {},
     onHudSpinnerActiveChanged: (Boolean) -> Unit = {},
@@ -334,7 +337,10 @@ fun KestrelAdaptivePlayerHost(
                             onSelectAudioTrack(it)
                             activeDrawer = KizakuPlayerDrawerKind.NONE
                         },
-                        onClose = { activeDrawer = KizakuPlayerDrawerKind.NONE }
+                        onClose = { activeDrawer = KizakuPlayerDrawerKind.NONE },
+                        internalEngineLabel = internalEngineLabel,
+                        isBackupEngineActive = isBackupEngineActive,
+                        onToggleInternalEngine = onToggleInternalEngine
                     )
                 }
 

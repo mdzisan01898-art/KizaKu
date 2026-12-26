@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.DownloadForOffline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -44,7 +47,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -322,15 +327,75 @@ fun TransferVaultAtelierPage(
                                 )
                             }
                         } else {
-                            activeTasks.forEachIndexed { idx, task ->
+                            var expandedGroupKeys by remember { mutableStateOf(setOf<String>()) }
+                            val groupedTasks = remember(activeTasks) {
+                                activeTasks.groupBy { task ->
+                                    task.mediaId.takeIf { it.isNotBlank() } ?: task.title.lowercase().trim()
+                                }.entries.toList()
+                            }
+                            groupedTasks.forEachIndexed { idx, (groupKey, groupList) ->
                                 if (idx > 0) AtelierRowDivider()
-                                DownloadTaskQueueRow(
-                                    task = task,
-                                    accent = accent,
-                                    onPause = { downloadManager?.pauseDownload(task.id) },
-                                    onResume = { downloadManager?.resumeDownload(task.id) },
-                                    onCancel = { downloadManager?.cancelDownload(task.id) }
-                                )
+                                if (groupList.size <= 1) {
+                                    val task = groupList.first()
+                                    DownloadTaskQueueRow(
+                                        task = task,
+                                        accent = accent,
+                                        onPause = { downloadManager?.pauseDownload(task.id) },
+                                        onResume = { downloadManager?.resumeDownload(task.id) },
+                                        onCancel = { downloadManager?.cancelDownload(task.id) }
+                                    )
+                                } else {
+                                    val isExpanded = groupKey in expandedGroupKeys
+                                    val sorted = groupList.sortedWith(
+                                        compareBy<DownloadTask>({ it.seasonNumber ?: 0 }, { it.episodeNumber ?: 0 }, { it.createdAtEpochMs })
+                                    )
+                                    val completedCount = sorted.count { it.status == DownloadStatus.COMPLETED }
+                                    val avgPct = (sorted.map { if (it.status == DownloadStatus.COMPLETED) 1f else it.progressFraction.coerceIn(0f, 1f) }.average() * 100.0).roundToInt().coerceIn(0, 100)
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    expandedGroupKeys = if (isExpanded) expandedGroupKeys - groupKey else expandedGroupKeys + groupKey
+                                                }
+                                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = sorted.first().title,
+                                                    color = Color.White,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "${sorted.size} episodes · $completedCount completed · $avgPct%",
+                                                    color = Color.White.copy(alpha = 0.60f),
+                                                    fontSize = 11.5.sp
+                                                )
+                                            }
+                                            Icon(
+                                                imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                                contentDescription = if (isExpanded) "Collapse" else "Expand",
+                                                tint = Color.White.copy(alpha = 0.72f)
+                                            )
+                                        }
+                                        if (isExpanded) {
+                                            sorted.forEach { task ->
+                                                AtelierRowDivider()
+                                                DownloadTaskQueueRow(
+                                                    task = task.copy(title = task.episodeLabel ?: task.title),
+                                                    accent = accent,
+                                                    onPause = { downloadManager?.pauseDownload(task.id) },
+                                                    onResume = { downloadManager?.resumeDownload(task.id) },
+                                                    onCancel = { downloadManager?.cancelDownload(task.id) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

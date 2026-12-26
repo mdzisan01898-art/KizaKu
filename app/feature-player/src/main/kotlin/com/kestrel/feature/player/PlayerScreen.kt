@@ -72,6 +72,8 @@ import com.kestrel.core.preferences.CinemaTonePalette
 import com.kestrel.core.preferences.CinemaFrameFit
 import com.kestrel.core.preferences.FrameCompositorEngine
 import com.kestrel.core.preferences.GpuPerformanceTier
+import com.kestrel.core.preferences.InternalPlayerEngine
+import com.kestrel.core.preferences.InternalPlayerEngineStore
 import androidx.compose.ui.text.style.TextAlign
 import com.kestrel.core.preferences.CinemaConsoleConfig
 import com.kestrel.core.preferences.SubtitlePrefsStore
@@ -590,8 +592,14 @@ fun PlayerScreen(
     val latestSheetMode by rememberUpdatedState(sheetMode)
     val latestFormatFallbackMode by rememberUpdatedState(formatFallbackMode)
     val latestFirstFormatError by rememberUpdatedState(firstFormatError)
-    var forceSurfaceView by remember(session.selectedSource.id, cinemaConfig.frameCompositor) {
-        mutableStateOf(cinemaConfig.frameCompositor == FrameCompositorEngine.MEDIACODEC_DIRECT)
+    val internalEngineStore = remember(context) { InternalPlayerEngineStore.get(context) }
+    val internalPlayerEngine by internalEngineStore.engine.collectAsStateWithLifecycle()
+    val pendingEngineResumePosRef = remember { longArrayOf(0L) }
+    var forceSurfaceView by remember(session.selectedSource.id, cinemaConfig.frameCompositor, internalPlayerEngine) {
+        mutableStateOf(
+            cinemaConfig.frameCompositor == FrameCompositorEngine.MEDIACODEC_DIRECT ||
+                internalPlayerEngine == InternalPlayerEngine.BACKUP_FFMPEG
+        )
     }
 
     // TV-only: single reusable TvPlaybackManager (NEVER recreates ExoPlayer/MediaCodec on
@@ -684,11 +692,13 @@ fun PlayerScreen(
         isTvLayout,
         if (isTvLayout) "tv_managed" else "phone_managed",
         decoderCompatMode,
+        internalPlayerEngine,
         retryCounter
     ) {
         if (isTvLayout) {
             null
         } else {
+            val isBackupFfmpeg = internalPlayerEngine == InternalPlayerEngine.BACKUP_FFMPEG
             val okHttpFactory = OkHttpDataSource.Factory(sharedPlayerHttpClient)
                 .setUserAgent(DEFAULT_PLAYER_UA)
 
@@ -696,7 +706,8 @@ fun PlayerScreen(
                 context = context,
                 mode = decoderCompatMode,
                 forceAsyncQueueing = false,
-                audioProcessors = arrayOf(dubAudioProcessor)
+                audioProcessors = arrayOf(dubAudioProcessor),
+                forceBackupFfmpeg = isBackupFfmpeg
             )
             val phoneTrackSelector = DefaultTrackSelector(context).apply {
                 parameters = buildUponParameters()
@@ -733,6 +744,14 @@ fun PlayerScreen(
 
             val extractorsFactory = DefaultExtractorsFactory()
                 .setConstantBitrateSeekingEnabled(true)
+                .apply {
+                    if (isBackupFfmpeg) {
+                        setTsExtractorFlags(
+                            DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
+                                DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS
+                        )
+                    }
+                }
             val defaultDataSourceFactory = DefaultDataSource.Factory(context, okHttpFactory)
             val resilientMediaSourceFactory = DefaultMediaSourceFactory(defaultDataSourceFactory, extractorsFactory)
                 .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(8))
@@ -751,6 +770,19 @@ fun PlayerScreen(
     }
 
     val exoPlayer = tvPlaybackManager?.exoPlayer ?: phoneExoPlayer!!
+
+    val switchInternalEngine: () -> Unit = {
+        pendingEngineResumePosRef[0] = exoPlayer.currentPosition.coerceAtLeast(0L)
+        lastLoadedSourceKeyRef[0] = ""
+        playerError = null
+        isBuffering = true
+        val next = internalEngineStore.toggleEngine()
+        android.widget.Toast.makeText(
+            context,
+            "Switched internal player to ${next.displayName}",
+            android.widget.Toast.LENGTH_SHORT
+        ).show()
+    }
 
     // Universal black-screen safety net: if audio advances for >2.4s while video track exists
     // and ZERO video frames were rendered (common on broken HW codecs), automatically fall back
@@ -788,10 +820,12 @@ fun PlayerScreen(
         val currentSourceKey = "${src.id}|${src.url}|${session.selectedEpisode?.id.orEmpty()}"
         val isSameSourceReload = lastLoadedSourceKeyRef[0] == currentSourceKey
         val livePosBeforeReload = exoPlayer.currentPosition.coerceAtLeast(0L)
-        val effectiveResumePos = if (isSameSourceReload && livePosBeforeReload > 1_000L) {
-            livePosBeforeReload
-        } else {
-            session.resumePositionMs
+        val pendingEnginePos = pendingEngineResumePosRef[0]
+        if (pendingEnginePos > 0L) pendingEngineResumePosRef[0] = 0L
+        val effectiveResumePos = when {
+            pendingEnginePos > 0L -> pendingEnginePos
+            isSameSourceReload && livePosBeforeReload > 1_000L -> livePosBeforeReload
+            else -> session.resumePositionMs
         }
         if (!isSameSourceReload && lastLoadedSourceKeyRef[0].isNotEmpty()) {
             // Stop previous stream cleanly so stale HTTP loaders never compete with the new server.
@@ -2148,6 +2182,9 @@ fun PlayerScreen(
                 onHudSpinnerActiveChanged = { hostHandlesBufferingSpinner = it },
                 audioTracks = audioNames,
                 subtitleTracks = subtitleNames,
+                internalEngineLabel = internalPlayerEngine.displayName,
+                isBackupEngineActive = internalPlayerEngine == InternalPlayerEngine.BACKUP_FFMPEG,
+                onToggleInternalEngine = switchInternalEngine,
                 onlineSubtitleContent = {
                     InPlayerSubtitleAndTranslatorDrawer(
                         okHttpClient = viewModel.okHttpClient,
@@ -2472,6 +2509,10 @@ fun PlayerScreen(
                                 }
                             )
                         }
+                        KestrelOutlinedButton(
+                            text = if (internalPlayerEngine == InternalPlayerEngine.BACKUP_FFMPEG) "Use Exo+" else "Use FFmpeg+",
+                            onClick = switchInternalEngine
+                        )
                         KestrelOutlinedButton(
                             text = "External Player",
                             onClick = {
@@ -3954,7 +3995,10 @@ fun PlayerScreen(
                             onEnterPip = {
                                 sheetMode = PlayerSheetMode.NONE
                                 enterPip(context, playbackPrefs.pictureInPictureEnabled)
-                            }
+                            },
+                            internalEngineLabel = internalPlayerEngine.displayName,
+                            isBackupEngineActive = internalPlayerEngine == InternalPlayerEngine.BACKUP_FFMPEG,
+                            onToggleInternalEngine = switchInternalEngine
                         )
                     }
                 }
@@ -4130,7 +4174,10 @@ fun PlayerScreen(
                             onEnterPip = {
                                 sheetMode = PlayerSheetMode.NONE
                                 enterPip(context, playbackPrefs.pictureInPictureEnabled)
-                            }
+                            },
+                            internalEngineLabel = internalPlayerEngine.displayName,
+                            isBackupEngineActive = internalPlayerEngine == InternalPlayerEngine.BACKUP_FFMPEG,
+                            onToggleInternalEngine = switchInternalEngine
                         )
                     }
                 }
@@ -4257,7 +4304,10 @@ private fun PlayerDrawerContent(
     onCycleResize: () -> Unit,
     onReload: () -> Unit,
     isPipEnabled: Boolean = true,
-    onEnterPip: () -> Unit
+    onEnterPip: () -> Unit,
+    internalEngineLabel: String = InternalPlayerEngine.STANDARD_EXO.displayName,
+    isBackupEngineActive: Boolean = false,
+    onToggleInternalEngine: (() -> Unit)? = null
 ) {
     when (mode) {
         PlayerSheetMode.SOURCES -> {
@@ -4395,6 +4445,44 @@ private fun PlayerDrawerContent(
             ) {
                 item(key = "hdr_audio") {
                     DrawerSectionLabel("THIS STREAM")
+                }
+                if (onToggleInternalEngine != null) {
+                    item(key = "audio_internal_engine") {
+                        DrawerSelectableCard(
+                            selected = isBackupEngineActive,
+                            onClick = onToggleInternalEngine
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "Engine: $internalEngineLabel",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = DrawerInkPrimary
+                                    )
+                                    Text(
+                                        text = if (isBackupEngineActive) {
+                                            "Backup FFmpeg+ active for Tamil/multi-dub audio · Tap to switch back"
+                                        } else {
+                                            "Tamil/dubbed audio silent? Tap to switch to Backup FFmpeg+"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = DrawerInkSecondary
+                                    )
+                                }
+                                Text(
+                                    text = "Switch",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = DrawerAmber
+                                )
+                            }
+                        }
+                    }
                 }
                 item(key = "audio_default") {
                     DrawerSelectableCard(
@@ -5113,13 +5201,25 @@ private fun extractTracks(tracks: Tracks, trackType: Int): List<TrackOption> {
                     else -> null
                 }
                 val channelTag = if (trackType == C.TRACK_TYPE_AUDIO) {
-                    when (fmt.channelCount) {
+                    val ch = when (fmt.channelCount) {
                         1 -> "Mono"
                         2 -> "Stereo"
                         6 -> "5.1"
                         8 -> "7.1"
                         else -> if (fmt.channelCount > 0) "${fmt.channelCount}ch" else null
                     }
+                    val codecTag = when (fmt.sampleMimeType?.lowercase(Locale.US)) {
+                        MimeTypes.AUDIO_AAC -> "AAC"
+                        MimeTypes.AUDIO_AC3 -> "AC3"
+                        MimeTypes.AUDIO_E_AC3, MimeTypes.AUDIO_E_AC3_JOC -> "EAC3"
+                        MimeTypes.AUDIO_DTS, MimeTypes.AUDIO_DTS_HD, MimeTypes.AUDIO_DTS_EXPRESS -> "DTS"
+                        MimeTypes.AUDIO_TRUEHD -> "TrueHD"
+                        MimeTypes.AUDIO_OPUS -> "OPUS"
+                        MimeTypes.AUDIO_FLAC -> "FLAC"
+                        MimeTypes.AUDIO_MPEG -> "MP3"
+                        else -> null
+                    }
+                    listOfNotNull(ch, codecTag).joinToString(" ").takeIf { it.isNotBlank() }
                 } else {
                     null
                 }

@@ -366,7 +366,10 @@ fun KizakuSeparateAudioSheet(
     audioTracks: List<String>,
     selectedAudio: String,
     onSelectAudio: (String) -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    internalEngineLabel: String? = null,
+    isBackupEngineActive: Boolean = false,
+    onToggleInternalEngine: (() -> Unit)? = null
 ) {
     val colors = KestrelTheme.colors
     Column(
@@ -387,6 +390,51 @@ fun KizakuSeparateAudioSheet(
         ) {
             Text("Audio Tracks", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
             HudCircleButton(Icons.Outlined.Close, "Close", onClose, sizeDp = 34)
+        }
+        if (onToggleInternalEngine != null && !internalEngineLabel.isNullOrBlank()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (isBackupEngineActive) colors.accentDim else colors.surfaceLow)
+                    .border(
+                        1.dp,
+                        if (isBackupEngineActive) colors.accent else colors.borderSubtle,
+                        RoundedCornerShape(14.dp)
+                    )
+                    .clickable(onClick = onToggleInternalEngine)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Engine: $internalEngineLabel",
+                        color = colors.textPrimary,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (isBackupEngineActive) {
+                            "Backup FFmpeg+ active · Tap to switch back"
+                        } else {
+                            "Tamil / dub silent? Tap to switch to FFmpeg+"
+                        },
+                        color = colors.textSecondary,
+                        fontSize = 10.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Text(
+                    text = "Switch",
+                    color = colors.accent,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             itemsIndexed(audioTracks, key = { idx, track -> "$idx:$track" }) { _, track ->

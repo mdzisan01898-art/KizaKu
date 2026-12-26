@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 package com.kestrel.feature.library
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -26,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.CheckCircleOutline
 import androidx.compose.material.icons.outlined.Close
@@ -133,6 +135,22 @@ fun LibraryScreen(
                 it.languageLabel.lowercase().contains(q) ||
                 (it.episodeLabel?.lowercase()?.contains(q) == true)
         }
+    }
+    val downloadGroups = remember(filteredDownloads) {
+        buildDownloadShowGroups(filteredDownloads)
+    }
+    var selectedDownloadGroupKey by remember { mutableStateOf<String?>(null) }
+    val activeDownloadGroup = remember(downloadGroups, selectedDownloadGroupKey) {
+        val key = selectedDownloadGroupKey ?: return@remember null
+        downloadGroups.firstOrNull { it.groupKey == key && it.isSeriesGroup }
+    }
+    LaunchedEffect(activeDownloadGroup, selectedDownloadGroupKey) {
+        if (selectedDownloadGroupKey != null && activeDownloadGroup == null) {
+            selectedDownloadGroupKey = null
+        }
+    }
+    BackHandler(enabled = selectedDownloadGroupKey != null) {
+        selectedDownloadGroupKey = null
     }
 
     val tabEntries = when (state.selectedTab) {
@@ -331,10 +349,75 @@ fun LibraryScreen(
                                 }
                             }
                         }
-                    } else {
+                    } else if (activeDownloadGroup != null) {
+                        item(key = "dl_group_header_${activeDownloadGroup.groupKey}") {
+                            AnisuFrostedCard(
+                                blurSettings = blur,
+                                shape = RoundedCornerShape(18.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White.copy(alpha = 0.08f))
+                                            .border(0.75.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                                            .clickable { selectedDownloadGroupKey = null },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                            contentDescription = "Back to shows",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .width(42.dp)
+                                            .aspectRatio(2f / 3f)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color.White.copy(alpha = 0.08f))
+                                    ) {
+                                        if (!activeDownloadGroup.posterUrl.isNullOrBlank()) {
+                                            AsyncImage(
+                                                model = rememberKestrelImageRequest(activeDownloadGroup.posterUrl, emptyMap(), 120, 180),
+                                                contentDescription = activeDownloadGroup.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = activeDownloadGroup.title,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${activeDownloadGroup.tasks.size} episode${if (activeDownloadGroup.tasks.size == 1) "" else "s"} • ${StreamMetadataParser.formatBytes(activeDownloadGroup.totalBytes)}",
+                                            fontSize = 12.sp,
+                                            color = Color.White.copy(alpha = 0.65f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         items(
-                            items = filteredDownloads,
-                            key = { "dl_${it.id}" }
+                            items = activeDownloadGroup.tasks,
+                            key = { "dl_ep_${it.id}" }
                         ) { task ->
                             AuraDownloadTaskCard(
                                 task = task,
@@ -353,6 +436,39 @@ fun LibraryScreen(
                                 onRetry = { viewModel.retryDownload(task.id) },
                                 onDelete = { viewModel.deleteDownload(task.id) }
                             )
+                        }
+                    } else {
+                        items(
+                            items = downloadGroups,
+                            key = { "dl_grp_${it.groupKey}" }
+                        ) { group ->
+                            if (group.isSeriesGroup) {
+                                AuraDownloadGroupCard(
+                                    group = group,
+                                    blurSettings = blur,
+                                    accent = accent,
+                                    onOpen = { selectedDownloadGroupKey = group.groupKey }
+                                )
+                            } else {
+                                val task = group.tasks.first()
+                                AuraDownloadTaskCard(
+                                    task = task,
+                                    blurSettings = blur,
+                                    accent = accent,
+                                    onAccent = onAccent,
+                                    onPlayOffline = {
+                                        if (task.providerId == HighSpeedDownloadManager.MUSIC_PROVIDER_ID) {
+                                            onPlayOfflineMusic(task)
+                                        } else if (viewModel.playOfflineDownload(task)) {
+                                            onPlayOffline()
+                                        }
+                                    },
+                                    onPause = { viewModel.pauseDownload(task.id) },
+                                    onResume = { viewModel.resumeDownload(task.id) },
+                                    onRetry = { viewModel.retryDownload(task.id) },
+                                    onDelete = { viewModel.deleteDownload(task.id) }
+                                )
+                            }
                         }
                     }
                 } else if (filteredEntries.isEmpty()) {
@@ -439,6 +555,243 @@ fun LibraryScreen(
                 blurSettings = blur
             )
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AuraDownloadGroupCard(
+    group: DownloadShowGroup,
+    blurSettings: FrostedBlurSettings,
+    accent: Color,
+    onOpen: () -> Unit
+) {
+    val allCompleted = group.completedCount == group.tasks.size
+    val hasActive = group.downloadingCount > 0 || group.queuedCount > 0
+    val hasFailed = group.failedCount > 0
+    val pct = (group.aggregateProgress * 100f).toInt().coerceIn(0, 100)
+
+    AnisuFrostedCard(
+        blurSettings = blurSettings,
+        modifier = Modifier
+            .fillMaxWidth()
+            .posterReveal()
+            .clickable(onClick = onOpen)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(70.dp)
+                        .aspectRatio(2f / 3f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .border(0.85.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
+                ) {
+                    if (!group.posterUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = rememberKestrelImageRequest(group.posterUrl, emptyMap(), 180, 270),
+                            contentDescription = group.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f))
+                                )
+                            )
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 6.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.Black.copy(alpha = 0.72f))
+                            .border(0.6.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "${group.tasks.size} EP",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = group.title,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        AuraDownloadTagChip(
+                            label = "${group.completedCount}/${group.tasks.size} Offline",
+                            highlighted = allCompleted,
+                            accent = accent
+                        )
+                        if (group.totalBytes > 0L) {
+                            AuraDownloadTagChip(
+                                label = StreamMetadataParser.formatBytes(group.totalBytes),
+                                highlighted = false,
+                                accent = accent
+                            )
+                        }
+                        if (group.qualitiesSummary.isNotBlank()) {
+                            AuraDownloadTagChip(
+                                label = group.qualitiesSummary,
+                                highlighted = false,
+                                accent = accent
+                            )
+                        }
+                    }
+                    val statusText = when {
+                        allCompleted -> "Tap to view all downloaded episodes"
+                        hasActive -> "${group.downloadingCount + group.queuedCount} active • $pct% overall"
+                        hasFailed -> "${group.failedCount} failed • Tap to manage episodes"
+                        else -> "${group.pausedCount} paused • Tap to view episodes"
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if (allCompleted) {
+                            Icon(
+                                imageVector = Icons.Outlined.CheckCircleOutline,
+                                contentDescription = null,
+                                tint = Color(0xFF4ADE80),
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                        Text(
+                            text = statusText,
+                            fontSize = 11.5.sp,
+                            fontWeight = if (allCompleted || hasActive) FontWeight.SemiBold else FontWeight.Normal,
+                            color = when {
+                                allCompleted -> Color(0xFF4ADE80)
+                                hasFailed -> Color(0xFFFCA5A5)
+                                hasActive -> accent
+                                else -> Color.White.copy(alpha = 0.65f)
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            if (!allCompleted) {
+                LinearProgressIndicator(
+                    progress = { group.aggregateProgress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(CircleShape),
+                    color = if (hasFailed && !hasActive) Color(0xFFFB7185) else accent,
+                    trackColor = Color.White.copy(alpha = 0.12f)
+                )
+            }
+        }
+    }
+}
+
+internal data class DownloadShowGroup(
+    val groupKey: String,
+    val title: String,
+    val posterUrl: String?,
+    val tasks: List<DownloadTask>,
+    val isSeriesGroup: Boolean,
+    val completedCount: Int,
+    val downloadingCount: Int,
+    val queuedCount: Int,
+    val pausedCount: Int,
+    val failedCount: Int,
+    val totalBytes: Long,
+    val aggregateProgress: Float,
+    val qualitiesSummary: String
+)
+
+internal fun buildDownloadShowGroups(tasks: List<DownloadTask>): List<DownloadShowGroup> {
+    if (tasks.isEmpty()) return emptyList()
+    val grouped = LinkedHashMap<String, MutableList<DownloadTask>>()
+    tasks.forEach { task ->
+        val key = if (task.providerId == HighSpeedDownloadManager.MUSIC_PROVIDER_ID) {
+            "music_${task.id}"
+        } else {
+            val base = task.mediaId.takeIf { it.isNotBlank() }
+                ?: task.title.lowercase().trim()
+            "show_$base"
+        }
+        grouped.getOrPut(key) { mutableListOf() }.add(task)
+    }
+    return grouped.entries.map { (key, list) ->
+        val sorted = list.sortedWith(
+            compareBy<DownloadTask>(
+                { it.seasonNumber ?: 0 },
+                { it.episodeNumber ?: 0 },
+                { it.createdAtEpochMs }
+            )
+        )
+        val first = sorted.first()
+        val isSeries = sorted.size > 1 || sorted.any {
+            !it.episodeId.isNullOrBlank() || it.episodeNumber != null || it.seasonNumber != null
+        }
+        val completed = sorted.count { it.status == DownloadStatus.COMPLETED }
+        val downloading = sorted.count { it.status == DownloadStatus.DOWNLOADING }
+        val queued = sorted.count { it.status == DownloadStatus.QUEUED }
+        val paused = sorted.count { it.status == DownloadStatus.PAUSED }
+        val failed = sorted.count { it.status == DownloadStatus.FAILED }
+        val totalBytes = sorted.sumOf {
+            if (it.totalBytes > 0L) it.totalBytes else it.downloadedBytes
+        }
+        val avgProgress = if (sorted.isEmpty()) 0f else {
+            sorted.map { if (it.status == DownloadStatus.COMPLETED) 1f else it.progressFraction.coerceIn(0f, 1f) }
+                .average()
+                .toFloat()
+                .coerceIn(0f, 1f)
+        }
+        val qualities = sorted.mapNotNull { it.qualityLabel.takeIf { q -> q.isNotBlank() } }
+            .distinct()
+            .take(2)
+            .joinToString("/")
+        DownloadShowGroup(
+            groupKey = key,
+            title = first.title,
+            posterUrl = sorted.firstNotNullOfOrNull { it.posterUrl?.takeIf { u -> u.isNotBlank() } },
+            tasks = sorted,
+            isSeriesGroup = isSeries && first.providerId != HighSpeedDownloadManager.MUSIC_PROVIDER_ID,
+            completedCount = completed,
+            downloadingCount = downloading,
+            queuedCount = queued,
+            pausedCount = paused,
+            failedCount = failed,
+            totalBytes = totalBytes,
+            aggregateProgress = avgProgress,
+            qualitiesSummary = qualities
+        )
     }
 }
 

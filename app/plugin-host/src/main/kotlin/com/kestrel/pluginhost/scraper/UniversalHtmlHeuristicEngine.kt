@@ -3488,10 +3488,12 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         // 10 distinct rich YouTube genres — EVERY row has BOTH Innertube Browse AND resilient Search fallback
         // so YouTube ALWAYS populates 8–10 rich shelves (never just 1 genre!).
         val genres = listOf(
-            YouTubeGenreSpec("Trending Now", "FEwhat_to_watch", null, "trending viral video today 2026"),
+            // FEwhat_to_watch returns 0 videos and FEtrending returns HTTP 400 on unauthenticated WEB Innertube;
+            // use direct search queries for those shelves while keeping verified channel browse feeds.
+            YouTubeGenreSpec("Trending Now", null, null, "trending viral video today 2026"),
             YouTubeGenreSpec("Music", "UC-9-kyTW8ZkZNDHQJ6FgpwQ", null, "official music video hit songs 2026"),
-            YouTubeGenreSpec("Gaming", "FEtrending", "4gIcGhpnYW1pbmdfY29ycHVzX21vc3RfcG9wdWxhcg%3D%3D", "gaming gameplay trailer 4k 2026"),
-            YouTubeGenreSpec("Movies & Trailers", "FEtrending", "4gIKGgh0cmFpbGVycw%3D%3D", "official movie trailer 2026 4k"),
+            YouTubeGenreSpec("Gaming", null, null, "gaming gameplay trailer 4k 2026"),
+            YouTubeGenreSpec("Movies & Trailers", null, null, "official movie trailer 2026 4k"),
             YouTubeGenreSpec("News & Live", "UCYfdidRxbB8Qhf0Nx7ioOYw", null, "breaking news today live"),
             YouTubeGenreSpec("Anime & Animation", null, null, "official anime episode trailer 2026"),
             YouTubeGenreSpec("Shorts & Viral", null, null, "viral shorts funny trending 2026"),
@@ -3548,7 +3550,12 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             val resp = postJson(
                 url = "https://www.youtube.com/youtubei/v1/browse?prettyPrint=false",
                 jsonBody = payload,
-                customHeaders = site.customHeaders + mapOf("User-Agent" to DESKTOP_UA),
+                customHeaders = site.customHeaders + mapOf(
+                    "User-Agent" to DESKTOP_UA,
+                    "Origin" to "https://www.youtube.com",
+                    "X-YouTube-Client-Name" to "1",
+                    "X-YouTube-Client-Version" to "2.20250301.00.00"
+                ),
                 referer = "https://www.youtube.com/",
                 timeoutMs = 7_500L
             )
@@ -3570,7 +3577,12 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
             val resp = postJson(
                 url = "https://www.youtube.com/youtubei/v1/search?prettyPrint=false",
                 jsonBody = payload,
-                customHeaders = site.customHeaders + mapOf("User-Agent" to DESKTOP_UA),
+                customHeaders = site.customHeaders + mapOf(
+                    "User-Agent" to DESKTOP_UA,
+                    "Origin" to "https://www.youtube.com",
+                    "X-YouTube-Client-Name" to "1",
+                    "X-YouTube-Client-Version" to "2.20250301.00.00"
+                ),
                 referer = "https://www.youtube.com/",
                 timeoutMs = 7_500L
             )
@@ -3730,39 +3742,71 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
         val subtitles = mutableListOf<SubtitleTrack>()
         val seen = HashSet<String>()
 
-        data class ClientProfile(val name: String, val body: String, val ua: String)
+        data class ClientProfile(
+            val name: String,
+            val clientNameHeader: String,
+            val clientVersionHeader: String,
+            val body: String,
+            val ua: String
+        )
+        // IOS and VISIONOS return full adaptive hlsManifestUrl (1080p/720p + audio) without PO tokens;
+        // ANDROID_VR and ANDROID serve muxed MP4 fallback when HLS is unavailable.
         val clients = listOf(
             ClientProfile(
-                name = "YouTube VR",
-                body = """{"context":{"client":{"clientName":"ANDROID_VR","clientVersion":"1.60.19","deviceMake":"Oculus","deviceModel":"Quest 3","androidSdkVersion":32,"osName":"Android","osVersion":"12L","hl":"en","gl":"US"}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
-                ua = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
-            ),
-            ClientProfile(
                 name = "YouTube iOS",
+                clientNameHeader = "5",
+                clientVersionHeader = "20.10.4",
                 body = """{"context":{"client":{"clientName":"IOS","clientVersion":"20.10.4","deviceMake":"Apple","deviceModel":"iPhone16,2","osName":"iOS","osVersion":"18.3.2.22D82","hl":"en","gl":"US"}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
                 ua = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
             ),
             ClientProfile(
+                name = "YouTube visionOS",
+                clientNameHeader = "101",
+                clientVersionHeader = "0.1",
+                body = """{"context":{"client":{"clientName":"VISIONOS","clientVersion":"0.1","deviceMake":"Apple","deviceModel":"RealityDevice14,1","osName":"visionOS","osVersion":"1.3.21O771","hl":"en","gl":"US"}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
+                ua = "com.google.visionos.youtube/0.1 (RealityDevice14,1; U; CPU visionOS 1_3 like Mac OS X; en)"
+            ),
+            ClientProfile(
+                name = "YouTube VR",
+                clientNameHeader = "28",
+                clientVersionHeader = "1.60.19",
+                body = """{"context":{"client":{"clientName":"ANDROID_VR","clientVersion":"1.60.19","deviceMake":"Oculus","deviceModel":"Quest 3","androidSdkVersion":32,"osName":"Android","osVersion":"12L","hl":"en","gl":"US"}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
+                ua = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+            ),
+            ClientProfile(
                 name = "YouTube Android",
+                clientNameHeader = "3",
+                clientVersionHeader = "20.10.38",
                 body = """{"context":{"client":{"clientName":"ANDROID","clientVersion":"20.10.38","androidSdkVersion":34,"hl":"en","gl":"US"}},"videoId":"$videoId","contentCheckOk":true,"racyCheckOk":true}""",
                 ua = "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip"
             )
         )
 
+        var foundHlsOrHd = false
         for (profile in clients) {
             runCatching {
                 val resp = postJson(
                     url = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
                     jsonBody = profile.body,
-                    customHeaders = mapOf("User-Agent" to profile.ua),
+                    customHeaders = mapOf(
+                        "User-Agent" to profile.ua,
+                        "Origin" to "https://www.youtube.com",
+                        "X-YouTube-Client-Name" to profile.clientNameHeader,
+                        "X-YouTube-Client-Version" to profile.clientVersionHeader
+                    ),
                     timeoutMs = 7_500L
                 )
                 if (resp.statusCode !in 200..399) return@runCatching
                 val root = json.parseToJsonElement(resp.body) as? JsonObject ?: return@runCatching
                 val sd = root["streamingData"] as? JsonObject ?: return@runCatching
+                val reqHeaders = mapOf(
+                    "User-Agent" to profile.ua,
+                    "Origin" to "https://www.youtube.com"
+                )
 
                 (sd["hlsManifestUrl"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }?.let { hls ->
                     if (seen.add(hls)) {
+                        foundHlsOrHd = true
                         streams.add(
                             StreamSource(
                                 id = sha1Short(hls),
@@ -3773,7 +3817,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                                 qualityLabel = "Auto (HLS)",
                                 qualityScore = 390,
                                 format = StreamFormat.HLS,
-                                headers = mapOf("User-Agent" to profile.ua)
+                                headers = reqHeaders
                             )
                         )
                     }
@@ -3784,9 +3828,10 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                     val streamUrl = (fo["url"] as? JsonPrimitive)?.contentOrNull ?: return@forEach
                     val mime = (fo["mimeType"] as? JsonPrimitive)?.contentOrNull.orEmpty()
                     if (!mime.startsWith("video/", ignoreCase = true)) return@forEach
+                    val h = (fo["height"] as? JsonPrimitive)?.intOrNull ?: 0
                     val qLabel = (fo["qualityLabel"] as? JsonPrimitive)?.contentOrNull
-                        ?: (fo["height"] as? JsonPrimitive)?.intOrNull?.let { "${it}p" }
-                        ?: "HD"
+                        ?: if (h > 0) "${h}p" else "HD"
+                    if (h >= 720) foundHlsOrHd = true
                     if (seen.add(streamUrl)) {
                         streams.add(
                             StreamSource(
@@ -3798,9 +3843,42 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                                 qualityLabel = qLabel,
                                 qualityScore = scoreStream(streamUrl, qLabel, StreamFormat.MP4),
                                 format = StreamFormat.MP4,
-                                headers = mapOf("User-Agent" to profile.ua)
+                                headers = reqHeaders
                             )
                         )
+                    }
+                }
+
+                // Last-resort adaptive video fallback only if no HLS/muxed stream exists yet
+                if (streams.isEmpty()) {
+                    val bestAdaptive = (sd["adaptiveFormats"] as? JsonArray)
+                        ?.mapNotNull { it as? JsonObject }
+                        ?.filter { fo ->
+                            val mime = (fo["mimeType"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                            val u = (fo["url"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                            mime.startsWith("video/mp4", ignoreCase = true) && u.isNotBlank()
+                        }
+                        ?.maxByOrNull { (it["height"] as? JsonPrimitive)?.intOrNull ?: 0 }
+                    if (bestAdaptive != null) {
+                        val streamUrl = (bestAdaptive["url"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                        val h = (bestAdaptive["height"] as? JsonPrimitive)?.intOrNull ?: 0
+                        val qLabel = (bestAdaptive["qualityLabel"] as? JsonPrimitive)?.contentOrNull
+                            ?: if (h > 0) "${h}p (Video)" else "Adaptive Video"
+                        if (streamUrl.isNotBlank() && seen.add(streamUrl)) {
+                            streams.add(
+                                StreamSource(
+                                    id = sha1Short(streamUrl),
+                                    providerId = site.id,
+                                    providerName = site.name,
+                                    extractorName = "${profile.name} Adaptive",
+                                    url = streamUrl,
+                                    qualityLabel = qLabel,
+                                    qualityScore = 120,
+                                    format = StreamFormat.MP4,
+                                    headers = reqHeaders
+                                )
+                            )
+                        }
                     }
                 }
 
@@ -3815,7 +3893,7 @@ class UniversalHtmlHeuristicEngine @Inject constructor(
                         subtitles.add(SubtitleTrack(url = vttUrl, language = lang, label = lang.uppercase()))
                     }
             }
-            if (streams.isNotEmpty()) break
+            if (foundHlsOrHd) break
         }
 
         return ResolvedLinks(

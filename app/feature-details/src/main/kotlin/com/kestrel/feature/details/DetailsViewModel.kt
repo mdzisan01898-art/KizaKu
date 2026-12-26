@@ -170,7 +170,10 @@ class DetailsViewModel @Inject constructor(
         }
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            catalogRepository.loadDetails(providerId, mediaUrl)
+            val detailsResult = withTimeoutOrNull(26_000L) {
+                catalogRepository.loadDetails(providerId, mediaUrl)
+            } ?: Result.failure(IllegalStateException("Provider timed out loading details. Tap Retry to try again."))
+            detailsResult
                 .onSuccess { rawDetails ->
                     val inferredYear = rawDetails.year ?: Regex("""\((\d{4})\)|\b((?:19|20)\d{2})\b""")
                         .find(rawDetails.title)

@@ -19,6 +19,8 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import com.kestrel.core.preferences.AudioOutputDriver
 import com.kestrel.core.preferences.HardwareDecodeMode
+import com.kestrel.core.preferences.InternalPlayerEngine
+import com.kestrel.core.preferences.InternalPlayerEngineStore
 import com.kestrel.core.preferences.KestrelStudioConfigStore
 import com.kestrel.domain.model.StreamSource
 import com.kestrel.domain.model.TvDecoderPriority
@@ -39,15 +41,19 @@ object KestrelDecoderCompat {
         mode: DecoderCompatMode,
         tvPriority: TvDecoderPriority = TvDecoderPriority.DEVICE_DEFAULT,
         forceAsyncQueueing: Boolean = false,
-        audioProcessors: Array<AudioProcessor> = emptyArray()
+        audioProcessors: Array<AudioProcessor> = emptyArray(),
+        forceBackupFfmpeg: Boolean = false
     ): DefaultRenderersFactory {
         val cinemaConfig = KestrelStudioConfigStore.get(context).cinemaConfig.value
+        val activeEngine = InternalPlayerEngineStore.get(context).engine.value
+        val useBackupFfmpeg = forceBackupFfmpeg || activeEngine == InternalPlayerEngine.BACKUP_FFMPEG
         val directives = cinemaConfig.parseDirectives()
 
-        val resolvedPriority = when (cinemaConfig.decodeStrategy) {
-            HardwareDecodeMode.HYBRID_PLUS -> tvPriority
-            HardwareDecodeMode.HARDWARE_STRICT -> TvDecoderPriority.HARDWARE_FIRST
-            HardwareDecodeMode.SOFTWARE_SAFE -> TvDecoderPriority.SOFTWARE_FALLBACK
+        val resolvedPriority = when {
+            useBackupFfmpeg -> tvPriority
+            cinemaConfig.decodeStrategy == HardwareDecodeMode.HYBRID_PLUS -> tvPriority
+            cinemaConfig.decodeStrategy == HardwareDecodeMode.HARDWARE_STRICT -> TvDecoderPriority.HARDWARE_FIRST
+            else -> TvDecoderPriority.SOFTWARE_FALLBACK
         }
         val resolvedMode = if (cinemaConfig.decodeStrategy == HardwareDecodeMode.SOFTWARE_SAFE) {
             DecoderCompatMode.SOFTWARE_HEVC_FALLBACK
@@ -59,14 +65,15 @@ object KestrelDecoderCompat {
         val floatAudioDirective = directives["float-audio"]?.equals("true", ignoreCase = true) == true
         val lowLatencyAudio = cinemaConfig.audioOutputRoute == AudioOutputDriver.LOW_LATENCY_OPENSL || floatAudioDirective
         val joiningTimeMs = directives["joining-time-ms"]?.toLongOrNull()?.coerceIn(1_000L, 15_000L) ?: 5_000L
-        val disableHwFallback = directives["strict-hw-only"]?.equals("true", ignoreCase = true) == true
+        val disableHwFallback = !useBackupFfmpeg && directives["strict-hw-only"]?.equals("true", ignoreCase = true) == true
         val asyncQueueingDirective = directives["async-queueing"]?.equals("true", ignoreCase = true)
         // Disabled by default even in HYBRID_PLUS (HW+): MediaCodec async queueing causes black
         // video frames with working audio on several Android 12-15 SoCs (MediaTek/Exynos/Snapdragon).
         // Users can still explicitly opt in via cinema directive `async-queueing=true`.
-        val useAsyncQueueing = asyncQueueingDirective ?: forceAsyncQueueing
-        val preferFfmpeg = directives["ffmpeg-prefer"]?.equals("true", ignoreCase = true)
-            ?: (cinemaConfig.decodeStrategy == HardwareDecodeMode.SOFTWARE_SAFE)
+        val useAsyncQueueing = if (useBackupFfmpeg) false else (asyncQueueingDirective ?: forceAsyncQueueing)
+        val preferFfmpeg = useBackupFfmpeg ||
+            (directives["ffmpeg-prefer"]?.equals("true", ignoreCase = true)
+                ?: (cinemaConfig.decodeStrategy == HardwareDecodeMode.SOFTWARE_SAFE))
 
         val factory = object : DefaultRenderersFactory(context) {
             override fun buildAudioSink(
@@ -77,10 +84,11 @@ object KestrelDecoderCompat {
                 val builder = DefaultAudioSink.Builder(ctx)
                     .setEnableFloatOutput(enableFloatOutput || lowLatencyAudio)
                     .setEnableAudioTrackPlaybackParams(
-                        when (cinemaConfig.audioOutputRoute) {
-                            AudioOutputDriver.ANDROID_AUDIOTRACK -> true
-                            AudioOutputDriver.LOW_LATENCY_OPENSL -> true
-                            AudioOutputDriver.AUTO_TRACK -> enableAudioTrackPlaybackParams
+                        when {
+                            useBackupFfmpeg -> true
+                            cinemaConfig.audioOutputRoute == AudioOutputDriver.ANDROID_AUDIOTRACK -> true
+                            cinemaConfig.audioOutputRoute == AudioOutputDriver.LOW_LATENCY_OPENSL -> true
+                            else -> enableAudioTrackPlaybackParams
                         }
                     )
                 if (audioProcessors.isNotEmpty()) {

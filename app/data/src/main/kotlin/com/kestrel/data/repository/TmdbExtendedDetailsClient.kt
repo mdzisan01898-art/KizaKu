@@ -188,7 +188,7 @@ class TmdbExtendedDetailsClient @Inject constructor(
             commentsList += MediaCommentItem(
                 id = "tmdb_rev_$reviewId",
                 author = author,
-                avatarColorHex = avatarPalette[abs(author.hashCode()) % avatarPalette.size],
+                avatarColorHex = avatarPalette[(author.hashCode() and 0x7fffffff) % avatarPalette.size],
                 timeAgo = createdAt,
                 body = cleanBody,
                 likes = (obj["author_details"]?.jsonObject?.get("rating")?.jsonPrimitive?.intOrNull ?: 8)
