@@ -2,6 +2,28 @@
 
 All notable changes to **Kestrel** are listed here. Newest version on top.
 
+## [0.8.0] - 2026-12-26
+
+### Added
+- **Download Episode Grouping (Phone, TV & Queue)** — Downloaded series and anime episodes are now grouped under a single show poster card with episode count, offline status, total size, and aggregate progress; tap a show to view and manage its sorted episodes (single-file movies stay standalone). Live Transfer Queue also supports collapsible show groups.
+- **Backup Internal Player Engine (`FFmpeg+ Multi-Audio`)** — Added a second built-in internal playback engine using the bundled Jellyfin FFmpeg decoder (`EXTENSION_RENDERER_MODE_PREFER`), AudioTrack PCM/playback-params output, disabled MediaCodec async queueing, forced SurfaceView rendering, and tolerant TS/HLS extractors. Switch live between `ExoPlayer HW+` and `FFmpeg+ Multi-Audio` from Settings → Playback, the in-player Audio sheet, or the error overlay to fix silent or unsupported Tamil/regional/AC3/EAC3/DTS/Opus audio tracks without an external player.
+- **Redesigned Settings UI with Search** — Updated Settings to grouped matte charcoal cards with colored outline icons, a Theme banner card, top-right search icon, and pill search with persisted Recently opened items.
+- **Modern Provider Picker (`Watch from`)** — Replaced the old grid selector with a bottom-anchored sheet featuring search, ecosystem filter chips, source type & language metadata, active highlight ring, and a direct settings button for configurable providers.
+- **Global Automatic Cloudflare Bypass & Gotaku Interceptor Support** — Enabled automatic Cloudflare challenge handling across providers and wired `MainAPI.getVideoInterceptor` / extractor interceptors directly into playback.
+- **Audio Codec Tags & Infinite Pagination** — Added readable audio codec/channel labels (e.g. `Stereo EAC3`, `5.1 AC3`, `DTS`, `OPUS`) in the Audio Tracks picker and infinite pagination for "See All" catalog grids.
+
+### Fixed
+- **Playback Stalls, 3–5s Auto-Switch & Endless Buffering** — Stopped background link updates from hijacking active streams mid-playback, reset state and stopped the previous player cleanly on server switches, stripped conflicting HTTP headers (`host`, `content-length`, `transfer-encoding`, `range`, `accept-encoding`), removed stale `Content-Range` on disguised HLS preamble skipping, improved HTTP/1.1 reset and transient HTTP `429/500/502/503/504` reconnect handling, and guarded the phone buffering stall watchdog.
+- **Details Crash & Stuck Loading from Search** — Converted all duplicate-key-prone `items(...)` calls in the streaming Details screen and Details sheets to `itemsIndexed(...)` with unique keys, fixed potential negative index crashes from `abs(hashCode())`, and added a 26s timeout guard so slow scrapers (such as XD Movies) show Retry instead of hanging forever on placeholders.
+- **YouTube Add-on Catalog & Playback** — Replaced dead `FEwhat_to_watch` and HTTP 400 `FEtrending` Innertube browse calls with working search/channel feeds, added required `Origin` / `X-YouTube-Client-*` headers, prioritized `IOS` and `VISIONOS` clients for adaptive HLS playback (with `ANDROID_VR` / `ANDROID` muxed and adaptive fallbacks), and registered Universal Scraper sites immediately at the start of plugin sync.
+- **Search on All Servers Toggle** — Turning off "Search on all servers" now disables all per-family flags, clears saved multi-server selections, and scopes search strictly to the active origin provider.
+- **In-Player Subtitle Search Scrolling** — Removed the fixed drawer height constraint and added `weight(1f)` + `imePadding()` + `navigationBarsPadding()` so you can scroll down to translate subtitles cleanly.
+- **Download Audio Language Selection** — Added a persisted Audio Language selector (`Auto`, `English (Dub)`, `Subbed`, plus detected tracks) in the Download flow sheet and fixed passing the selected audio label instead of the subtitle language.
+- **Yūzōnō `repo.json` Manifest Support** — Added `index_v2` descriptor resolution (following sibling `index.min.json`, `index.json`, `index.pb`) in both Manga and Extension repository parsers so Yūzōnō repos import cleanly.
+- **Lighter Ash-Gray Player HUD & Overlap Fixes** — Softened overly dark player overlays/scrims/sheets to a lighter ash/slate gray and resolved HUD overlaps and buffering spinner issues.
+- **Ecosystem Compatibility & Stability** — Fixed Hikari crashes, AnimeCube `bytesToHex`, Nuvio relative URLs & `:contains` selectors, Vega repo detection/bundles, 300-provider server search starvation & filtering, movie-vs-episode matching, title year pollution, catalog genre truncation, Cloudflare queue contention, Built-in URI handling, and 1000+ provider/server stability edge cases.
+- **CI Build Fix** — Added missing `statusBarsPadding` import in `AnisuSettingsHubScreen.kt` (commit `1b4de35`) and removed a nonexistent TS extractor flag (`f957abd`).
+
 ## [0.7.0] - 2026-12-16
 
 ### Added
