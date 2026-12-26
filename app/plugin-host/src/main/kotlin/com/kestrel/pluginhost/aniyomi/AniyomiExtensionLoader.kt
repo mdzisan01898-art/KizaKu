@@ -547,15 +547,20 @@ private class DirectTachiyomiSourceProvider(
         buildMap {
             val h = http.headers
             for (i in 0 until h.size) {
-                put(h.name(i), h.value(i))
+                val k = h.name(i)
+                // Omit Origin on default manga image/cover headers; many manga CDNs return HTTP 403
+                // when a cross-origin Origin header is sent on GET image requests.
+                if (!k.equals("Origin", ignoreCase = true)) {
+                    put(k, h.value(i))
+                }
+            }
+            if (keys.none { it.equals("User-Agent", ignoreCase = true) }) {
+                put("User-Agent", com.kestrel.core.network.KestrelCookieJar.getEffectiveUserAgent(baseUrl))
             }
             if (baseUrl.isNotBlank()) {
                 val cleanBase = baseUrl.trimEnd('/')
                 if (keys.none { it.equals("Referer", ignoreCase = true) }) {
                     put("Referer", "$cleanBase/")
-                }
-                if (keys.none { it.equals("Origin", ignoreCase = true) }) {
-                    put("Origin", cleanBase)
                 }
             }
         }
@@ -663,12 +668,21 @@ private class DirectTachiyomiSourceProvider(
                         ?: return@async null
                     val resolvedUrl = resolveUrl(rawUrl) ?: return@async null
                     val pageForReq = Page(page.index, page.url, resolvedUrl, page.uri)
+                    val pageHost = runCatching { java.net.URI(resolvedUrl).host }.getOrNull()
                     val perPageHeaders = buildMap {
                         putAll(defaultHeaders)
                         if (http != null) {
                             runCatching { http.resolveImageRequest(pageForReq) }.getOrNull()?.headers?.let { h ->
                                 for (i in 0 until h.size) {
-                                    put(h.name(i), h.value(i))
+                                    val k = h.name(i)
+                                    val v = h.value(i)
+                                    if (k.equals("Origin", ignoreCase = true) &&
+                                        pageHost != null &&
+                                        !v.contains(pageHost, ignoreCase = true)
+                                    ) {
+                                        continue
+                                    }
+                                    put(k, v)
                                 }
                             }
                         }
@@ -679,7 +693,11 @@ private class DirectTachiyomiSourceProvider(
                         headers = perPageHeaders
                     )
                 }
-            }.awaitAll().filterNotNull()
+            }.awaitAll().filterNotNull().also { list ->
+                if (list.isEmpty()) {
+                    error("No pages returned by $name for ${chapter.name}")
+                }
+            }
         }
     }
 
@@ -757,6 +775,13 @@ private class ReflectiveLegacySourceProvider(
         cls.getMethod("getSupportsLatest").invoke(sourceObj) as? Boolean
     }.getOrNull() ?: true
 
+    private fun legacyImageHeaders(): Map<String, String> = buildMap {
+        put("User-Agent", com.kestrel.core.network.KestrelCookieJar.getEffectiveUserAgent(baseUrl))
+        if (baseUrl.isNotBlank()) {
+            put("Referer", "${baseUrl.trimEnd('/')}/")
+        }
+    }
+
     override suspend fun getPopular(page: Int): Result<MangaCatalogPage> = withContext(ioDispatcher) {
         runCatching {
             val method = cls.getMethod("fetchPopularManga", Int::class.javaPrimitiveType)
@@ -791,7 +816,8 @@ private class ReflectiveLegacySourceProvider(
                 summary = manga.copy(
                     title = readProp(resolved, "getTitle")?.takeIf { it.isNotBlank() } ?: manga.title,
                     author = readProp(resolved, "getAuthor") ?: manga.author,
-                    coverUrl = resolveUrl(readProp(resolved, "getThumbnail_url")) ?: manga.coverUrl
+                    coverUrl = resolveUrl(readProp(resolved, "getThumbnail_url")) ?: manga.coverUrl,
+                    coverHeaders = if (manga.coverHeaders.isNotEmpty()) manga.coverHeaders else legacyImageHeaders()
                 ),
                 artist = readProp(resolved, "getArtist"),
                 description = readProp(resolved, "getDescription"),
@@ -852,11 +878,14 @@ private class ReflectiveLegacySourceProvider(
             }
             val method = cls.methods.first { it.name == "fetchPageList" }
             val list = awaitRxSingleOrFirst(method.invoke(sourceObj, sChapter)) as? List<*> ?: emptyList<Any>()
+            val headers = legacyImageHeaders()
             list.mapIndexedNotNull { idx, p ->
                 if (p == null) return@mapIndexedNotNull null
                 val imgUrl = resolveUrl(readProp(p, "getImageUrl") ?: readProp(p, "getUrl"))
                     ?: return@mapIndexedNotNull null
-                MangaPage(index = idx, imageUrl = imgUrl)
+                MangaPage(index = idx, imageUrl = imgUrl, headers = headers)
+            }.also { pages ->
+                if (pages.isEmpty()) error("No pages returned by $name for ${chapter.name}")
             }
         }
     }
@@ -869,6 +898,7 @@ private class ReflectiveLegacySourceProvider(
         val hasNext = runCatching {
             pageObj.javaClass.getMethod("getHasNextPage").invoke(pageObj) as? Boolean
         }.getOrNull() ?: false
+        val headers = legacyImageHeaders()
         val items = mangas.mapNotNull { item ->
             if (item == null) return@mapNotNull null
             val url = readProp(item, "getUrl") ?: return@mapNotNull null
@@ -881,6 +911,7 @@ private class ReflectiveLegacySourceProvider(
                 title = title,
                 url = url,
                 coverUrl = resolveUrl(readProp(item, "getThumbnail_url")),
+                coverHeaders = headers,
                 author = readProp(item, "getAuthor")
             )
         }

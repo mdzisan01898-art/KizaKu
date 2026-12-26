@@ -62,8 +62,9 @@ class HikariAdapter(
         .toSet()
         .ifEmpty { setOf(MediaType.MOVIE, MediaType.TV_SERIES) }
 
-    override val hasCatalog: Boolean
-        get() = runCatching { provider.catalogs().isNotEmpty() }.getOrDefault(false)
+    override val hasCatalog: Boolean by lazy {
+        runCatching { provider.catalogs().isNotEmpty() }.getOrDefault(false)
+    }
 
     override suspend fun getCatalog(page: Int): Result<List<CatalogRow>> =
         sandbox.execute(pluginId = pluginId, timeoutMs = CATALOG_SANDBOX_TIMEOUT_MS, maxRetries = 0) {
@@ -119,11 +120,13 @@ class HikariAdapter(
 
                                 if (items.isNotEmpty()) {
                                     completedByIndex[index] = CatalogRow(
-                                        id = stableId("$providerId:${cat.id}:$safePage:$catalogPage"),
+                                        id = stableId("$providerId:${cat.id}:$index:$safePage:$catalogPage"),
                                         providerId = providerId,
                                         providerName = name,
                                         title = cat.name.ifBlank { name },
-                                        items = items.take(MAX_ITEMS_PER_CATALOG_ROW).map(::mapMediaSummary),
+                                        items = items.take(MAX_ITEMS_PER_CATALOG_ROW)
+                                            .mapNotNull { runCatching { mapMediaSummary(it) }.getOrNull() }
+                                            .distinctBy { it.id },
                                         hasNextPage = items.size >= 6 || allCatalogs.size > MAX_CATALOGS_PER_HOME_BATCH
                                     )
                                 }
@@ -332,16 +335,20 @@ class HikariAdapter(
         if (!token.startsWith(MEDIA_PREFIX)) {
             return HikariMedia(id = token, title = token, type = HikariMediaType.MOVIE)
         }
-        val rawJson = String(
-            Base64.decode(token.removePrefix(MEDIA_PREFIX), Base64.URL_SAFE or Base64.NO_WRAP),
-            Charsets.UTF_8
-        )
-        return jsonToMedia(JSONObject(rawJson))
+        return runCatching {
+            val rawJson = String(
+                Base64.decode(token.removePrefix(MEDIA_PREFIX), Base64.URL_SAFE or Base64.NO_WRAP),
+                Charsets.UTF_8
+            )
+            jsonToMedia(JSONObject(rawJson))
+        }.getOrElse {
+            HikariMedia(id = token, title = token, type = HikariMediaType.MOVIE)
+        }
     }
 
     private fun decodeEpisodeOrMediaToken(token: String): Pair<HikariMedia, HikariEpisode?> {
         return when {
-            token.startsWith(EPISODE_PREFIX) -> {
+            token.startsWith(EPISODE_PREFIX) -> runCatching {
                 val rawJson = String(
                     Base64.decode(token.removePrefix(EPISODE_PREFIX), Base64.URL_SAFE or Base64.NO_WRAP),
                     Charsets.UTF_8
@@ -350,6 +357,8 @@ class HikariAdapter(
                 val media = jsonToMedia(obj.getJSONObject("media"))
                 val ep = jsonToEpisode(obj.getJSONObject("episode"))
                 media to ep
+            }.getOrElse {
+                HikariMedia(id = token, title = token, type = HikariMediaType.MOVIE) to null
             }
             token.startsWith(MEDIA_PREFIX) -> decodeMediaToken(token) to null
             else -> HikariMedia(id = token, title = token, type = HikariMediaType.MOVIE) to null
@@ -449,8 +458,8 @@ class HikariAdapter(
         private const val MAX_CATALOGS_PER_HOME_BATCH = 6
         private const val MAX_ITEMS_PER_CATALOG_ROW = 50
         private const val MAX_CONCURRENT_CATALOGS = 6
-        private const val PER_CATALOG_TIMEOUT_MS = 10_000L
-        private const val CATALOG_SOFT_BUDGET_MS = 24_000L
-        private const val CATALOG_SANDBOX_TIMEOUT_MS = 42_000L
+        private const val PER_CATALOG_TIMEOUT_MS = 18_000L
+        private const val CATALOG_SOFT_BUDGET_MS = 30_000L
+        private const val CATALOG_SANDBOX_TIMEOUT_MS = 48_000L
     }
 }

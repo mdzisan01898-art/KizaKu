@@ -116,6 +116,7 @@ open class CloudStreamApp : Application() {
                                 }
                                 chain.proceed(cleanReq)
                             }
+                            .addInterceptor(com.kestrel.core.network.KestrelGlobalInterceptors.cloudflareBypass)
                             .connectTimeout(15, TimeUnit.SECONDS)
                             .readTimeout(22, TimeUnit.SECONDS)
                             .writeTimeout(15, TimeUnit.SECONDS)

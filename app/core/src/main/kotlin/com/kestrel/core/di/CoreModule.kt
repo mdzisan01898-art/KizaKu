@@ -5,6 +5,7 @@ import android.os.Process
 import com.kestrel.core.network.DisguisedHlsMediaInterceptor
 import com.kestrel.core.network.KestrelCookieJar
 import com.kestrel.core.network.KestrelDohDns
+import com.kestrel.core.network.KestrelGlobalInterceptors
 import com.kestrel.core.network.KestrelNetShieldRuntime
 import com.kestrel.core.perf.BackgroundThreadPriority
 import dagger.Module
@@ -63,6 +64,8 @@ object CoreModule {
             )
             .dns(KestrelDohDns)
             .cookieJar(KestrelCookieJar)
+            .addInterceptor(KestrelGlobalInterceptors.acceptEncodingSanitizer)
+            .addInterceptor(KestrelGlobalInterceptors.cloudflareBypass)
             .addInterceptor(DisguisedHlsMediaInterceptor)
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(35, TimeUnit.SECONDS)

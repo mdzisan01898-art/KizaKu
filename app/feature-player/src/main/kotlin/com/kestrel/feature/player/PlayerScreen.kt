@@ -606,9 +606,33 @@ fun PlayerScreen(
     // CoreModule already attaches core.network.DisguisedHlsMediaInterceptor; never stack a duplicate
     // interceptor (double PassThroughSource wrapping halved throughput and caused 3s buffer stalls).
     val sharedPlayerHttpClient = remember(viewModel.okHttpClient) {
-        viewModel.okHttpClient.newBuilder()
+        val http1Client = viewModel.okHttpClient.newBuilder()
+            .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
             .retryOnConnectionFailure(true)
-            .connectTimeout(12, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .build()
+        viewModel.okHttpClient.newBuilder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                try {
+                    chain.proceed(req)
+                } catch (io: java.io.IOException) {
+                    val msg = io.message.orEmpty().lowercase()
+                    val retryable = io is java.io.EOFException ||
+                        io is java.net.ProtocolException ||
+                        "unexpected end of stream" in msg ||
+                        "stream was reset" in msg ||
+                        "connection reset" in msg ||
+                        "broken pipe" in msg
+                    if (!retryable) throw io
+                    val retryReq = req.newBuilder().header("Connection", "close").build()
+                    http1Client.newCall(retryReq).execute()
+                }
+            }
+            .retryOnConnectionFailure(true)
+            .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(45, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
             .build()
@@ -630,6 +654,22 @@ fun PlayerScreen(
                         put("Referer", ref)
                     }
                 }
+                val effRef = entries.firstOrNull { it.key.equals("referer", ignoreCase = true) }?.value
+                if (!effRef.isNullOrBlank() && keys.none { it.equals("origin", ignoreCase = true) }) {
+                    runCatching {
+                        val u = java.net.URI(effRef)
+                        val scheme = u.scheme?.takeIf { it.isNotBlank() }
+                        val host = u.host?.takeIf { it.isNotBlank() }
+                        if (scheme != null && host != null) {
+                            val p = u.port
+                            val orig = if (p > 0 && p != 80 && p != 443) "$scheme://$host:$p" else "$scheme://$host"
+                            put("Origin", orig)
+                        }
+                    }
+                }
+                if (keys.none { it.equals("accept", ignoreCase = true) }) {
+                    put("Accept", "*/*")
+                }
             }
             val userAgent = rawHeaders.entries
                 .firstOrNull { it.key.equals("user-agent", ignoreCase = true) }
@@ -640,12 +680,11 @@ fun PlayerScreen(
             val isSignedCloudUrl = srcLower.contains("r2.cloudflarestorage.com") ||
                 srcLower.contains("pixeldrain.") ||
                 srcLower.contains("x-amz-signature=")
-            val streamAuthority = runCatching { java.net.URI(session.selectedSource.url).authority }.getOrNull()
+            // Preserve Origin on anime/movie CDNs (Gotaku, MegaCloud, AniKoto, MovieBlast, etc.)
+            // which return HTTP 403 if Origin is stripped. Only drop Referer/Origin on signed cloud URLs.
             val requestHeaders = rawHeaders.filterKeys { k ->
                 !k.equals("user-agent", ignoreCase = true) &&
-                    !(isSignedCloudUrl && (k.equals("referer", ignoreCase = true) || k.equals("origin", ignoreCase = true))) &&
-                    !(k.equals("origin", ignoreCase = true) && streamAuthority != null &&
-                        !(rawHeaders[k]?.contains(streamAuthority, ignoreCase = true) == true))
+                    !(isSignedCloudUrl && (k.equals("referer", ignoreCase = true) || k.equals("origin", ignoreCase = true)))
             }
 
             val okHttpFactory = OkHttpDataSource.Factory(sharedPlayerHttpClient)
@@ -782,18 +821,31 @@ fun PlayerScreen(
                     src.referer?.takeIf { it.isNotBlank() }?.let { ref ->
                         if (keys.none { it.equals("referer", ignoreCase = true) }) put("Referer", ref)
                     }
+                    val effRef = entries.firstOrNull { it.key.equals("referer", ignoreCase = true) }?.value
+                    if (!effRef.isNullOrBlank() && keys.none { it.equals("origin", ignoreCase = true) }) {
+                        runCatching {
+                            val u = java.net.URI(effRef)
+                            val scheme = u.scheme?.takeIf { it.isNotBlank() }
+                            val host = u.host?.takeIf { it.isNotBlank() }
+                            if (scheme != null && host != null) {
+                                val p = u.port
+                                val orig = if (p > 0 && p != 80 && p != 443) "$scheme://$host:$p" else "$scheme://$host"
+                                put("Origin", orig)
+                            }
+                        }
+                    }
+                    if (keys.none { it.equals("accept", ignoreCase = true) }) {
+                        put("Accept", "*/*")
+                    }
                 }
                 val ua = rawHeaders.entries.firstOrNull { it.key.equals("user-agent", true) }?.value ?: DEFAULT_PLAYER_UA
-                val streamAuth = runCatching { java.net.URI(src.url).authority }.getOrNull()
                 val hlsLower = src.url.lowercase()
                 val hlsSignedCloud = hlsLower.contains("r2.cloudflarestorage.com") ||
                     hlsLower.contains("pixeldrain.") ||
                     hlsLower.contains("x-amz-signature=")
                 val safeHeaders = rawHeaders.filterKeys { k ->
                     !k.equals("user-agent", true) &&
-                        !(hlsSignedCloud && (k.equals("referer", true) || k.equals("origin", true))) &&
-                        !(k.equals("origin", true) && streamAuth != null &&
-                            !(rawHeaders[k]?.contains(streamAuth, ignoreCase = true) == true))
+                        !(hlsSignedCloud && (k.equals("referer", true) || k.equals("origin", true)))
                 }
                 val dsFactory = OkHttpDataSource.Factory(sharedPlayerHttpClient)
                     .setUserAgent(ua)
@@ -801,7 +853,7 @@ fun PlayerScreen(
                 val hlsSource = HlsMediaSource.Factory(dsFactory)
                     // Disable chunkless preparation so disguised/non-standard HLS manifests with
                     // missing or inaccurate CODECS attributes never drop the video track.
-                    .setAllowChunklessPreparation(true)
+                    .setAllowChunklessPreparation(false)
                     .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(8))
                     .createMediaSource(builtItem)
                 exoPlayer.setMediaSource(hlsSource)

@@ -60,6 +60,8 @@ class NetworkHelper(context: Context) {
             "UncaughtExceptionInterceptor",
             "UserAgentInterceptor",
             "CloudflareInterceptor",
+            "DelegatingCloudflareInterceptor",
+            "GlobalAcceptEncodingSanitizerInterceptor",
             "BrotliInterceptor",
             "IgnoreGzipInterceptor",
             "AcceptEncodingSanitizerInterceptor",

@@ -697,7 +697,7 @@ fun AnisuHomeScreen(
 
                 itemsIndexed(
                     orderedRows,
-                    key = { _, row -> "${row.providerId}_${row.id}" },
+                    key = { idx, row -> "${row.providerId}_${row.id}_$idx" },
                     contentType = { _, _ -> "catalog_row" }
                 ) { _, row ->
                     AnisuHomePosterRow(
@@ -1524,7 +1524,7 @@ private fun AnisuHomePosterRow(
             ) {
                 itemsIndexed(
                     items = stableItems,
-                    key = { _, item -> "${row.providerId}_${row.id}_${item.id}" },
+                    key = { idx, item -> "${row.providerId}_${row.id}_${item.id}_$idx" },
                     contentType = { _, _ -> "poster_card" }
                 ) { _, item ->
                     AnisuPosterCard(

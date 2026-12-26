@@ -345,8 +345,9 @@ class VegaAdapter(
                 val arr = obj.optJSONArray("streams") ?: return@forEach
                 for (i in 0 until arr.length()) {
                     val s = arr.optJSONObject(i) ?: continue
-                    val streamUrl = s.optString("link").ifBlank { s.optString("url") }.trim()
-                    if (streamUrl.isBlank()) continue
+                    val rawStreamUrl = s.optString("link").ifBlank { s.optString("url") }.trim()
+                    if (rawStreamUrl.isBlank()) continue
+                    val streamUrl = if (rawStreamUrl.startsWith("//")) "https:$rawStreamUrl" else rawStreamUrl
                     val headers = parseHeaders(s.optJSONObject("headers"))
                     val subs = parseSubtitles(s.optJSONArray("subtitles"))
                     collectedSubtitles.addAll(subs)

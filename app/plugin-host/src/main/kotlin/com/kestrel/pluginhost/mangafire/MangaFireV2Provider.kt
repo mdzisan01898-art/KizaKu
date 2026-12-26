@@ -188,6 +188,7 @@ class MangaFireV2Provider(
         runCatching {
             val rawUrl = chapter.url.trim()
             if (rawUrl.isBlank() || rawUrl.startsWith("/")) {
+                detailsCache.keys.removeAll { it.startsWith("$sourceId:$langCode:") }
                 throw IllegalStateException("Refresh Chapter List")
             }
             val endpoint = if (rawUrl.startsWith(VOLUME_PREFIX)) {
@@ -198,8 +199,14 @@ class MangaFireV2Provider(
             val url = "${baseUrl.trimEnd('/')}/api/v2/$endpoint".toHttpUrl()
             val body = executeSignedGet(url)
             val root = JSONObject(body)
-            val data = root.optJSONObject("data") ?: throw IllegalStateException("Refresh Chapter List")
-            val pagesObj = data.optJSONObject("pages") ?: throw IllegalStateException("Refresh Chapter List")
+            val data = root.optJSONObject("data") ?: run {
+                detailsCache.keys.removeAll { it.startsWith("$sourceId:$langCode:") }
+                throw IllegalStateException("Refresh Chapter List")
+            }
+            val pagesObj = data.optJSONObject("pages") ?: run {
+                detailsCache.keys.removeAll { it.startsWith("$sourceId:$langCode:") }
+                throw IllegalStateException("Refresh Chapter List")
+            }
             val items = pagesObj.optJSONArray("items") ?: JSONArray()
             val hdrs = imageHeaders()
             val pages = ArrayList<MangaPage>(items.length())

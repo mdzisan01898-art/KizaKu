@@ -1407,45 +1407,21 @@ class NuvioJsEngine @Inject constructor(
                     }
                 }
                 val bodyText = readBoundedBody(resp.body, resp.header("Content-Encoding"))
-                val isCfChallenge = method == "GET" &&
-                    !payload.optBoolean("noCloudflareBypass", false) &&
-                    (resp.code == 403 || resp.code == 503 || resp.code == 520) &&
-                    (resp.header("cf-mitigated")?.contains("challenge", ignoreCase = true) == true ||
-                        bodyText.contains("Just a moment", ignoreCase = true) ||
-                        bodyText.contains("cf-browser-verification", ignoreCase = true) ||
-                        bodyText.contains("Attention Required! | Cloudflare", ignoreCase = true) ||
-                        bodyText.contains("Checking your browser", ignoreCase = true))
-                Pair(
-                    isCfChallenge,
-                    JSONObject()
-                        .put("status", resp.code)
-                        .put("ok", resp.isSuccessful)
-                        .put("statusText", resp.message)
-                        .put("url", resp.request.url.toString())
-                        .put("redirected", resp.priorResponse != null)
-                        .put("headers", respHeaders)
-                        .put("setCookies", setCookieArr)
-                        .put("body", bodyText)
-                        .toString()
-                )
+                JSONObject()
+                    .put("status", resp.code)
+                    .put("ok", resp.isSuccessful)
+                    .put("statusText", resp.message)
+                    .put("url", resp.request.url.toString())
+                    .put("redirected", resp.priorResponse != null)
+                    .put("headers", respHeaders)
+                    .put("setCookies", setCookieArr)
+                    .put("body", bodyText)
+                    .toString()
             }
-            if (firstResult.first) {
-                val wvFallback = runCatching {
-                    performWebViewFetch(
-                        JSONObject()
-                            .put("url", url)
-                            .put("timeoutMs", 12_000L)
-                            .toString()
-                    )
-                }.getOrNull()
-                if (!wvFallback.isNullOrBlank()) {
-                    val parsed = runCatching { JSONObject(wvFallback) }.getOrNull()
-                    if (parsed != null && parsed.optBoolean("ok", false) && parsed.optString("body").length > 80) {
-                        return@withContext wvFallback
-                    }
-                }
-            }
-            firstResult.second
+            // Global CloudflareInterceptor on CoreModule's OkHttpClient now solves Cloudflare
+            // automatically across GET/POST and caches cf_clearance + UA globally, avoiding
+            // duplicate WebView stalls inside QuickJS.
+            firstResult
         } catch (t: Throwable) {
             JSONObject().put("error", t.message ?: "fetch error").toString()
         }
@@ -1460,7 +1436,7 @@ class NuvioJsEngine @Inject constructor(
                 .connectTimeout(8_000L.coerceAtMost(bucketMs), TimeUnit.MILLISECONDS)
                 .readTimeout(bucketMs, TimeUnit.MILLISECONDS)
                 .writeTimeout(12_000L, TimeUnit.MILLISECONDS)
-                .callTimeout((bucketMs + 4_000L).coerceAtMost(35_000L), TimeUnit.MILLISECONDS)
+                .callTimeout((bucketMs + 22_000L).coerceAtMost(42_000L), TimeUnit.MILLISECONDS)
                 .followRedirects(followRedirects)
                 .followSslRedirects(followRedirects)
                 .build()

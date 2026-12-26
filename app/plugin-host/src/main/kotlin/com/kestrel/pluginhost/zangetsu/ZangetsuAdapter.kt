@@ -244,15 +244,17 @@ class ZangetsuAdapter(
 
             for (i in 0 until arr.length()) {
                 val src = arr.optJSONObject(i) ?: continue
-                val url = src.optString("url").trim()
-                if (url.isBlank()) continue
+                val rawUrl = src.optString("url").trim()
+                if (rawUrl.isBlank()) continue
+                val url = normalizeUrl(rawUrl, data)
                 val headers = parseHeaders(src.optJSONObject("headers"))
-                val subs = parseSubtitles(src.optJSONArray("subtitles"))
+                val subs = parseSubtitles(src.optJSONArray("subtitles"), data)
                 allSubtitles.addAll(subs)
 
                 val quality = src.optString("quality")
                 val labelBase = src.optString("label").ifBlank { name }
                 val kind = src.optString("kind").uppercase()
+                val typeAttr = src.optString("type").uppercase()
                 val container = src.optString("container").lowercase()
                 val extractorLabel = if (kind.isNotBlank() && kind !in labelBase.uppercase()) {
                     "$labelBase [$kind]"
@@ -260,7 +262,10 @@ class ZangetsuAdapter(
                     labelBase
                 }
 
-                if (kind == "IFRAME" || kind == "EMBED" || container == "iframe" || container == "embed") {
+                if (kind == "IFRAME" || kind == "EMBED" ||
+                    typeAttr == "IFRAME" || typeAttr == "EMBED" ||
+                    container == "iframe" || container == "embed"
+                ) {
                     pendingIframes.add(
                         PendingIframe(
                             index = i,
@@ -355,9 +360,9 @@ class ZangetsuAdapter(
                 val title = o.optString("title").ifBlank { o.optString("name") }.trim()
                 val itemUrl = o.optString("url").ifBlank { o.optString("id") }.trim()
                 if (title.isBlank() || itemUrl.isBlank()) continue
-                val poster = optNullableString(o, "cover")
+                val poster = (optNullableString(o, "cover")
                     ?: optNullableString(o, "poster")
-                    ?: optNullableString(o, "image")
+                    ?: optNullableString(o, "image"))?.let { normalizeUrl(it, itemUrl) }
                 val rawType = o.optString("type").lowercase()
                 val mediaType = when {
                     "anime" in rawType -> MediaType.ANIME
@@ -393,18 +398,37 @@ class ZangetsuAdapter(
         return map
     }
 
-    private fun parseSubtitles(arr: JSONArray?): List<SubtitleTrack> {
+    private fun parseSubtitles(arr: JSONArray?, baseRef: String = ""): List<SubtitleTrack> {
         if (arr == null) return emptyList()
         return buildList {
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
-                val url = o.optString("url").trim()
-                if (url.isBlank()) continue
+                val rawUrl = o.optString("url").trim()
+                if (rawUrl.isBlank()) continue
+                val url = normalizeUrl(rawUrl, baseRef)
                 val lang = o.optString("lang").ifBlank { o.optString("language") }.ifBlank { "en" }
                 val label = o.optString("label").ifBlank { lang }
                 add(SubtitleTrack(url = url, language = lang, label = label))
             }
         }
+    }
+
+    private fun normalizeUrl(raw: String, baseRef: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return trimmed
+        if (trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true) ||
+            trimmed.startsWith("data:", true) || trimmed.startsWith("magnet:", true)
+        ) {
+            return trimmed
+        }
+        if (trimmed.startsWith("//")) return "https:$trimmed"
+        if (trimmed.startsWith("/") && (baseRef.startsWith("http://", true) || baseRef.startsWith("https://", true))) {
+            return runCatching {
+                val u = java.net.URI(baseRef)
+                "${u.scheme}://${u.authority}$trimmed"
+            }.getOrDefault(trimmed)
+        }
+        return trimmed
     }
 
     private fun optNullableString(obj: JSONObject, key: String): String? =

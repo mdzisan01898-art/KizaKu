@@ -610,3 +610,45 @@ object KestrelNetShieldRuntime {
         ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
     }
 }
+
+/**
+ * Process-wide OkHttp interceptors shared by every runtime (Hikari, CloudStream, Nuvio, Vega,
+ * Zangetsu, SkyStream, AnymeX, Coil manga posters/pages, ExoPlayer, Built-in, Stremio).
+ */
+object KestrelGlobalInterceptors {
+    @Volatile
+    var cloudflareDelegate: Interceptor? = null
+
+    /**
+     * Application interceptor stripping manual `Accept-Encoding` (unless `identity`) BEFORE
+     * OkHttp's `BridgeInterceptor` runs, guaranteeing transparent gzip decompression across all
+     * scrapers and players instead of raw compressed bytes.
+     */
+    val acceptEncodingSanitizer: Interceptor = GlobalAcceptEncodingSanitizerInterceptor()
+
+    /**
+     * Delegates automatically to the installed Chromium WebView Cloudflare solver once
+     * `KestrelApplication` attaches the application context.
+     */
+    val cloudflareBypass: Interceptor = DelegatingCloudflareInterceptor()
+}
+
+internal class GlobalAcceptEncodingSanitizerInterceptor : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val req = chain.request()
+        val enc = req.header("Accept-Encoding") ?: return chain.proceed(req)
+        val cleanReq = if (!enc.equals("identity", ignoreCase = true)) {
+            req.newBuilder().removeHeader("Accept-Encoding").build()
+        } else {
+            req
+        }
+        return chain.proceed(cleanReq)
+    }
+}
+
+internal class DelegatingCloudflareInterceptor : Interceptor {
+    override fun intercept(chain: Interceptor.Chain): Response {
+        val delegate = KestrelGlobalInterceptors.cloudflareDelegate ?: return chain.proceed(chain.request())
+        return delegate.intercept(chain)
+    }
+}

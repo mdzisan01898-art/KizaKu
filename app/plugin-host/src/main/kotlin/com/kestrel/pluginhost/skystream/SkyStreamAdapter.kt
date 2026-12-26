@@ -340,8 +340,9 @@ class SkyStreamAdapter(
 
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
-                val rawStreamUrl = o.optString("url").trim()
-                if (rawStreamUrl.isBlank()) continue
+                val rawStreamUrlRaw = o.optString("url").trim()
+                if (rawStreamUrlRaw.isBlank()) continue
+                val rawStreamUrl = if (rawStreamUrlRaw.startsWith("//")) "https:$rawStreamUrlRaw" else rawStreamUrlRaw
                 val headers = parseHeaders(o.optJSONObject("headers"))
                 val streamUrl = engine.resolveMagicUrl(rawStreamUrl, headers)
                 val subs = parseSubtitles(o.optJSONArray("subtitles"), headers)

@@ -12,7 +12,9 @@ import com.kestrel.core.designsystem.PosterColorExtractor
 import com.kestrel.core.download.HighSpeedDownloadManager
 import com.kestrel.core.designsystem.TvDisplayPerformanceController
 import com.kestrel.core.designsystem.isAndroidTvDevice
+import com.kestrel.core.network.KestrelGlobalInterceptors
 import com.kestrel.core.perf.BackgroundThreadPriority
+import eu.kanade.tachiyomi.network.interceptor.CloudflareInterceptor
 import com.kestrel.data.repository.TmdbExtendedDetailsClient
 import com.kestrel.domain.playback.PlaybackSessionManager
 import com.kestrel.domain.repository.AppUpdateRepository
@@ -120,6 +122,10 @@ class KestrelApplication : HikariApp() {
         // Do not change thread priority here: these threads belong to the shared coroutine pool,
         // and a lowered priority would stay on them for later image, disk and UI-state work.
         appScope.launch {
+            runCatching {
+                KestrelGlobalInterceptors.cloudflareDelegate =
+                    CloudflareInterceptor(this@KestrelApplication)
+            }
             val client = okHttpClient.get()
             runCatching { Http.init(this@KestrelApplication, client) }
             runCatching { CloudStreamApp.init(this@KestrelApplication) }

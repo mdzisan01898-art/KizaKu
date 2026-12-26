@@ -2176,7 +2176,7 @@ private fun TvHomeClassicBillboardLayout(
             }
         }
 
-        items(rows, key = { "classic_${it.providerId}_${it.id}" }) { row ->
+        itemsIndexed(rows, key = { idx, row -> "classic_${row.providerId}_${row.id}_$idx" }) { _, row ->
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 TvCatalogCarouselRow(
                     row = row,
@@ -2383,7 +2383,7 @@ private fun TvHomeGridDiscoveryLayout(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                gridItemsIndexed(flatItems, key = { _, entry -> "${entry.providerId}:${entry.id}" }) { idx, item ->
+                gridItemsIndexed(flatItems, key = { idx, entry -> "${entry.providerId}:${entry.id}_$idx" }) { idx, item ->
                     if (idx >= flatItems.size - 8) {
                         LaunchedEffect(flatItems.size) { onLoadMore() }
                     }

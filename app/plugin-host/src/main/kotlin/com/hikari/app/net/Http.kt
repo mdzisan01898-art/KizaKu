@@ -115,9 +115,9 @@ object Http {
         appContext = appCtx
         client = okHttpClient.newBuilder()
             .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(18, TimeUnit.SECONDS)
+            .readTimeout(28, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
-            .callTimeout(22, TimeUnit.SECONDS)
+            .callTimeout(38, TimeUnit.SECONDS)
             .build()
         resolveUserAgentInBackground(appCtx)
     }
@@ -340,6 +340,9 @@ object Http {
         var hasUa = false
         headers.forEach { (k, v) ->
             if (v.isBlank()) return@forEach
+            if (k.equals("accept-encoding", ignoreCase = true) && !v.equals("identity", ignoreCase = true)) {
+                return@forEach
+            }
             if (k.equals("user-agent", ignoreCase = true)) {
                 hasUa = true
                 builder.header(k, solvedUa ?: v)
@@ -463,7 +466,7 @@ object Http {
                     override fun onPageFinished(view: WebView?, loadedUrl: String?) {
                         super.onPageFinished(view, loadedUrl)
                         if (!destroyed && view != null && !deferred.isCompleted) {
-                            mainHandler.postDelayed({ pollRendered(view, 14) }, 400L)
+                            mainHandler.postDelayed({ pollRendered(view, 30) }, 400L)
                         }
                     }
 

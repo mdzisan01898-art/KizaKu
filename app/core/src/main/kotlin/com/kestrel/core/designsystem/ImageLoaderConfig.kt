@@ -125,9 +125,18 @@ object KestrelImageLoading {
                 )
                 .addInterceptor { chain ->
                     val original = chain.request()
+                    val urlStr = original.url.toString()
+                    val imgHost = original.url.host
                     val builder = original.newBuilder()
-                    if (original.header("User-Agent").isNullOrBlank()) {
-                        builder.header("User-Agent", IMAGE_BROWSER_UA)
+                    // Always prefer the host-matched Chromium User-Agent when cf_clearance exists,
+                    // otherwise fill in a browser User-Agent so manga/poster CDNs don't block Coil.
+                    val effectiveUa = com.kestrel.core.network.KestrelCookieJar.getUserAgentForHost(urlStr)
+                        ?: original.header("User-Agent")?.takeIf { it.isNotBlank() }
+                        ?: IMAGE_BROWSER_UA
+                    builder.header("User-Agent", effectiveUa)
+                    val originHeader = original.header("Origin")
+                    if (!originHeader.isNullOrBlank() && !originHeader.contains(imgHost, ignoreCase = true)) {
+                        builder.removeHeader("Origin")
                     }
                     if (original.header("Accept").isNullOrBlank()) {
                         builder.header("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
@@ -135,7 +144,7 @@ object KestrelImageLoading {
                     chain.proceed(builder.build())
                 }
                 .connectTimeout(10, TimeUnit.SECONDS)
-                .readTimeout(18, TimeUnit.SECONDS)
+                .readTimeout(28, TimeUnit.SECONDS)
                 .build()
 
             ImageLoader.Builder(appCtx)
