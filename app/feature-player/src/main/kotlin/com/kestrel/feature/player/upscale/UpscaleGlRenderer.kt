@@ -134,6 +134,9 @@ internal class UpscaleGlRenderer(
         playerDetached.set(true)
     }
 
+    fun currentValidSurface(): Surface? =
+        decoderSurface?.takeIf { !released.get() && it.isValid }
+
     override fun onFrameAvailable(st: SurfaceTexture?) {
         frameAvailable.set(true)
         requestRenderCallback()

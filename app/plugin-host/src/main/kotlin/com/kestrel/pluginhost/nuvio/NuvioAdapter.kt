@@ -389,8 +389,9 @@ class NuvioAdapter(
                 }
             }
 
-            if (primaryOutput.has("error") && !primaryOutput.has("streams")) {
-                error(primaryOutput.optString("error"))
+            val primaryErr = primaryOutput.optString("error").trim()
+            if (primaryErr.isNotBlank()) {
+                error(primaryErr)
             }
             primaryParsed
         }
@@ -421,11 +422,12 @@ class NuvioAdapter(
         if (streamsArr != null) {
             for (i in 0 until streamsArr.length()) {
                 val obj = streamsArr.optJSONObject(i) ?: continue
-                val streamUrl = listOf("url", "streamUrl", "stream", "proxy_url", "file", "link", "src", "videoUrl")
+                val rawStreamUrl = listOf("url", "streamUrl", "stream", "proxy_url", "file", "link", "src", "videoUrl")
                     .firstNotNullOfOrNull { key ->
                         if (!obj.isNull(key)) obj.optString(key).trim().takeIf { it.isNotBlank() } else null
                     }
                     ?: continue
+                val streamUrl = if (rawStreamUrl.startsWith("//")) "https:$rawStreamUrl" else rawStreamUrl
 
                 if (!streamUrl.startsWith("http://", ignoreCase = true) &&
                     !streamUrl.startsWith("https://", ignoreCase = true)
@@ -505,10 +507,11 @@ class NuvioAdapter(
                     if (itemSubs != null) {
                         for (s in 0 until itemSubs.length()) {
                             val subObj = itemSubs.optJSONObject(s) ?: continue
-                            val subUrl = listOf("url", "file", "src")
+                            val rawSubUrl = listOf("url", "file", "src")
                                 .firstNotNullOfOrNull { k ->
                                     if (!subObj.isNull(k)) subObj.optString(k).trim().takeIf { it.isNotBlank() } else null
                                 } ?: continue
+                            val subUrl = if (rawSubUrl.startsWith("//")) "https:$rawSubUrl" else rawSubUrl
                             val lang = listOf("lang", "language", "srclang")
                                 .firstNotNullOfOrNull { k ->
                                     if (!subObj.isNull(k)) subObj.optString(k).trim().takeIf { it.isNotBlank() } else null

@@ -183,8 +183,8 @@ class HomeViewModel @Inject constructor(
             viewModelScope.launch(Dispatchers.IO) {
                 try {
                     PluginLoadPriority.preferredProviderId = homePrefs.getString(KEY_LAST_PROVIDER, null) ?: "builtin"
-                    // PERF: let the first screen draw before plugins start using the CPU and memory.
-                    delay(600L)
+                    // PERF: let the first frame draw before plugins start using CPU and memory.
+                    delay(150L)
                     catalogRepository.syncEnabledPlugins(force = false)
                 } finally {
                     pluginSyncDone.value = true

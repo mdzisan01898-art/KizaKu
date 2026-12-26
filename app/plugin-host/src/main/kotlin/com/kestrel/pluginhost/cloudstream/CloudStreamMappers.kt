@@ -82,8 +82,25 @@ internal object CloudStreamMappers {
             posterHeaders = item.posterHeaders.orEmpty(),
             year = year,
             rating = item.score?.toDouble(10)?.takeIf { it >= 0.1 },
-            qualityLabel = item.quality?.name
+            qualityLabel = formatQualityLabel(item.quality?.name)
         )
+    }
+
+    private fun formatQualityLabel(raw: String?): String? {
+        val name = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return when (name.lowercase()) {
+            "cam", "camrip", "hdcam" -> "CAM"
+            "telesync", "ts", "hdts" -> "TS"
+            "telecine", "tc", "hdtc" -> "TC"
+            "workprint" -> "WP"
+            "sd" -> "SD"
+            "hq" -> "HQ"
+            "hd", "webdl", "web_dl", "webrip" -> "HD"
+            "blueray", "bluray", "bdrip", "brrip" -> "BluRay"
+            "dvd", "dvdrip" -> "DVD"
+            "uhd", "fourk", "4k" -> "4K"
+            else -> name
+        }
     }
 
     fun mapLoadResponse(

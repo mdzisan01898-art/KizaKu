@@ -11,7 +11,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withTimeout
 import java.io.IOException
+import java.net.UnknownHostException
 import java.util.concurrent.TimeoutException
+import javax.net.ssl.SSLHandshakeException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -45,7 +47,8 @@ class PluginSandbox @Inject constructor() {
                 throw ce
             } catch (t: Throwable) {
                 lastError = t
-                val retryable = t is IOException && attempt < maxRetries
+                val nonRetryable = t is UnknownHostException || t is SSLHandshakeException
+                val retryable = t is IOException && !nonRetryable && attempt < maxRetries
                 if (!retryable) break
                 attempt++
                 delay(250L * attempt)

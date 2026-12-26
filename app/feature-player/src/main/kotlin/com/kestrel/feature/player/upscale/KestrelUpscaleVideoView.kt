@@ -17,6 +17,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
@@ -172,6 +173,8 @@ class KestrelUpscaleVideoView @JvmOverloads constructor(
         rendererRef?.updateResizeMode(resizeMode)
     }
 
+    fun currentSurface(): Surface? = rendererRef?.currentValidSurface()
+
     /**
      * Must be invoked AFTER ExoPlayer has detached from the surface on the main thread,
      * guaranteeing MediaCodec never writes to a released BufferQueue.
@@ -210,7 +213,9 @@ fun KestrelGlPlayerVideoSurface(
     modifier: Modifier = Modifier
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
-    var activeCues by remember { mutableStateOf(runCatching { exoPlayer.currentCues.cues }.getOrDefault(emptyList())) }
+    val currentExoPlayer by rememberUpdatedState(exoPlayer)
+    val currentOnGlError by rememberUpdatedState(onGlError)
+    var activeCues by remember(exoPlayer) { mutableStateOf(runCatching { exoPlayer.currentCues.cues }.getOrDefault(emptyList())) }
     var glViewRef by remember { mutableStateOf<KestrelUpscaleVideoView?>(null) }
     var firstFrameRendered by remember(exoPlayer) { mutableStateOf(false) }
     var attachedSurface by remember(exoPlayer) { mutableStateOf<Surface?>(null) }
@@ -233,6 +238,7 @@ fun KestrelGlPlayerVideoSurface(
 
     DisposableEffect(exoPlayer) {
         surfaceActive.set(true)
+        firstFrameRendered = false
         val listener = object : Player.Listener {
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 glViewRef?.updateVideoGeometry(
@@ -251,6 +257,17 @@ fun KestrelGlPlayerVideoSurface(
             }
         }
         runCatching { exoPlayer.addListener(listener) }
+        // Re-attach the existing valid GL decoder surface when ExoPlayer changes (e.g. source switch)
+        // without destroying shaders/FBOs/SurfaceTexture.
+        val existingSurface = glViewRef?.currentSurface()
+        if (existingSurface != null && existingSurface.isValid) {
+            runCatching {
+                attachedSurface = existingSurface
+                exoPlayer.setVideoSurface(existingSurface)
+            }.onFailure { err ->
+                currentOnGlError(err.message ?: "REATTACH_SURFACE_FAILED")
+            }
+        }
         val initialSize = runCatching { exoPlayer.videoSize }.getOrNull()
         if (initialSize != null && initialSize.width > 0 && initialSize.height > 0) {
             glViewRef?.updateVideoGeometry(
@@ -266,7 +283,6 @@ fun KestrelGlPlayerVideoSurface(
                 runCatching { exoPlayer.clearVideoSurface(s) }
             }
             attachedSurface = null
-            glViewRef?.releaseResources()
         }
     }
 
@@ -296,27 +312,28 @@ fun KestrelGlPlayerVideoSurface(
                     glViewRef = this
                     initialize(
                         onSurfaceReady = { surface ->
-                            if (!surfaceActive.get() || !surface.isValid) return@initialize
+                            if (!surface.isValid) return@initialize
+                            val player = currentExoPlayer
                             runCatching {
                                 attachedSurface = surface
                                 firstFrameRendered = false
-                                exoPlayer.setVideoSurface(surface)
-                                val vs = exoPlayer.videoSize
+                                player.setVideoSurface(surface)
+                                val vs = player.videoSize
                                 if (vs.width > 0 && vs.height > 0) {
                                     updateVideoGeometry(vs.width, vs.height, vs.pixelWidthHeightRatio)
                                 }
                             }.onFailure { err ->
-                                onGlError(err.message ?: "SET_SURFACE_FAILED")
+                                currentOnGlError(err.message ?: "SET_SURFACE_FAILED")
                             }
                         },
                         onSurfaceDestroyed = { surface ->
                             if (attachedSurface === surface) {
                                 attachedSurface = null
                             }
-                            runCatching { exoPlayer.clearVideoSurface(surface) }
+                            runCatching { currentExoPlayer.clearVideoSurface(surface) }
                         },
                         onOutputSizeChanged = { _, _ -> },
-                        onGlError = onGlError
+                        onGlError = { msg -> currentOnGlError(msg) }
                     )
                     updateResizeMode(resizeMode)
                     updateSettings(settings, isPlaying)
@@ -330,6 +347,10 @@ fun KestrelGlPlayerVideoSurface(
                 view.updateCompareSplit(compareSplitFraction)
             },
             onRelease = { view ->
+                attachedSurface?.let { s ->
+                    runCatching { currentExoPlayer.clearVideoSurface(s) }
+                }
+                attachedSurface = null
                 view.releaseResources()
                 runCatching { view.onPause() }
                 if (glViewRef === view) glViewRef = null

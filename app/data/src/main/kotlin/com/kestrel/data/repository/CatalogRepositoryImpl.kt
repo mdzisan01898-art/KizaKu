@@ -714,6 +714,9 @@ class CatalogRepositoryImpl @Inject constructor(
         }
         var completedCount = 0
         val semaphore = Semaphore(MAX_CONCURRENT_SERVER_SEARCH)
+        // Dedicated limiter for QuickJS-backed providers so slow JS scrapers never starve
+        // CloudStream, Stremio, Hikari, or Built-in providers from starting immediately.
+        val jsSemaphore = Semaphore(MAX_CONCURRENT_JS_SERVER_SEARCH)
 
         supervisorScope {
             val externalIdsDeferred = if (needsIdResolution) {
@@ -870,7 +873,16 @@ class CatalogRepositoryImpl @Inject constructor(
                         }
                     }
 
-                    val result = if (isOrigin) runResolve() else semaphore.withPermit { runResolve() }
+                    val isJsProvider = provider.repoType == RepoType.NUVIO ||
+                        provider.repoType == RepoType.VEGA ||
+                        provider.repoType == RepoType.ZANGETSU ||
+                        provider.repoType == RepoType.SKYSTREAM ||
+                        provider.repoType == RepoType.ANYMEX
+                    val result = when {
+                        isOrigin -> runResolve()
+                        isJsProvider -> jsSemaphore.withPermit { semaphore.withPermit { runResolve() } }
+                        else -> semaphore.withPermit { runResolve() }
+                    }
 
                     val update = stateMutex.withLock {
                         completedCount++
@@ -981,30 +993,38 @@ class CatalogRepositoryImpl @Inject constructor(
                 provider.getLinksStreaming(token, timeoutMs, onStream, onSubtitle)
             }
 
-            RepoType.CLOUDSTREAM,
-            RepoType.VEGA,
-            RepoType.ZANGETSU,
-            RepoType.SKYSTREAM,
-            RepoType.HIKARI,
-            RepoType.ANYMEX,
             RepoType.SEANIME -> {
                 val seanimeResolver = provider as? SeanimeDirectResolver
                     ?: return Result.success(ResolvedLinks())
                 seanimeResolver.resolveDirectForTarget(target, timeoutMs).map { it.links }
             }
 
+            RepoType.CLOUDSTREAM,
+            RepoType.VEGA,
+            RepoType.ZANGETSU,
+            RepoType.SKYSTREAM,
+            RepoType.HIKARI,
+            RepoType.ANYMEX,
             RepoType.ECHO,
             RepoType.HOME_SERVER -> {
-                val query = target.title
-                    .replace(Regex("\\(\\d{4}\\)"), " ")
-                    .replace(Regex("\\s+"), " ")
-                    .trim()
+                val customQuery = target.queryOptions.customQuery.trim()
+                val query = customQuery.ifBlank {
+                    target.title
+                        .replace(Regex("\\(\\d{4}\\)"), " ")
+                        .replace(Regex("\\s+"), " ")
+                        .trim()
+                }
                 if (query.isBlank()) return Result.success(ResolvedLinks())
-                val searchResults = provider.search(query, 1).getOrDefault(emptyList())
-                val bestMatch = pickBestSummaryMatch(searchResults, query, target.year, target.mediaType)
-                    ?: return Result.success(ResolvedLinks())
-                val loaded = loadDetails(provider.providerId, bestMatch.url).getOrNull()
-                    ?: return Result.success(ResolvedLinks())
+                val searchResults = provider.search(query, 1).getOrElse { return Result.failure(it) }
+                val bestMatch = pickBestSummaryMatch(
+                    results = searchResults,
+                    title = query,
+                    year = if (customQuery.isBlank()) target.year else null,
+                    mediaType = target.mediaType
+                ) ?: return Result.success(ResolvedLinks())
+                val loaded = loadDetails(provider.providerId, bestMatch.url).getOrElse {
+                    return Result.failure(it)
+                }
                 val linkData = if (loaded.episodes.isNotEmpty()) {
                     val s = target.season ?: 1
                     val e = target.episode ?: 1
@@ -1579,10 +1599,11 @@ class CatalogRepositoryImpl @Inject constructor(
 
     companion object {
         private const val MAX_CONCURRENT_PROVIDERS = 10
-        private const val MAX_CONCURRENT_CATALOG_PROVIDERS = 4
-        private const val MAX_CONCURRENT_SERVER_SEARCH = 12
+        private const val MAX_CONCURRENT_CATALOG_PROVIDERS = 6
+        private const val MAX_CONCURRENT_SERVER_SEARCH = 14
+        private const val MAX_CONCURRENT_JS_SERVER_SEARCH = 4
         private const val MAX_CONCURRENT_PLUGIN_LOADS = 6
-        private const val PROVIDER_CATALOG_TIMEOUT_MS = 45_000L
+        private const val PROVIDER_CATALOG_TIMEOUT_MS = 30_000L
         private const val MAX_DETAILS_CACHE = 64
         private const val MAX_LINKS_CACHE = 48
         private const val DETAILS_CACHE_TTL_MS = 10L * 60L * 1000L

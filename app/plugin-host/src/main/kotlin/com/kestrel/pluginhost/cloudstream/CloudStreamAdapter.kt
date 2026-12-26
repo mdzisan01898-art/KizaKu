@@ -23,8 +23,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
+import java.net.UnknownHostException
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
+import javax.net.ssl.SSLHandshakeException
 
 /**
  * Adapts a single CloudStream [MainAPI] instance to Kizaku's [SourceProvider],
@@ -59,7 +61,8 @@ class CloudStreamAdapter(
     override suspend fun getCatalog(page: Int): Result<List<CatalogRow>> =
         sandbox.execute(
             pluginId = pluginId,
-            timeoutMs = maxOf(api.getMainPageTimeoutMs ?: 0L, 45_000L)
+            timeoutMs = maxOf(api.getMainPageTimeoutMs ?: 0L, 30_000L),
+            maxRetries = 0
         ) {
             if (!api.hasMainPage) return@execute emptyList()
             val allSections = api.mainPage
@@ -97,19 +100,26 @@ class CloudStreamAdapter(
                                     data = section.data,
                                     horizontalImages = section.horizontalImages
                                 )
-                                var response = withTimeoutOrNull(18_000L) {
+                                var firstError: Throwable? = null
+                                var response = withTimeoutOrNull(12_000L) {
                                     try {
                                         api.getMainPage(sectionPage, req)
                                     } catch (ce: CancellationException) {
                                         throw ce
                                     } catch (t: Throwable) {
+                                        firstError = t
                                         sectionErrors.add(t)
                                         null
                                     }
                                 }
-                                if (response == null) {
-                                    delay(250L)
-                                    response = withTimeoutOrNull(14_000L) {
+                                val isFatal = firstError is UnknownHostException ||
+                                    firstError is SSLHandshakeException ||
+                                    firstError?.message?.let { msg ->
+                                        "HTTP 403" in msg || "HTTP 404" in msg || "Unable to resolve host" in msg
+                                    } == true
+                                if (response == null && !isFatal) {
+                                    delay(200L)
+                                    response = withTimeoutOrNull(8_000L) {
                                         try {
                                             api.getMainPage(sectionPage, req)
                                         } catch (ce: CancellationException) {
@@ -153,7 +163,7 @@ class CloudStreamAdapter(
         private const val MAX_SECTIONS_PER_HOME_BATCH = 8
         private const val MAX_ITEMS_PER_CATALOG_ROW = 50
         private const val MAX_ROWS_PER_PROVIDER_CALL = 18
-        private const val CATALOG_SOFT_BUDGET_MS = 26_000L
+        private const val CATALOG_SOFT_BUDGET_MS = 18_000L
     }
 
     override suspend fun search(query: String, page: Int): Result<List<MediaSummary>> =

@@ -104,9 +104,21 @@ open class CloudStreamApp : Application() {
                         val updated = client.newBuilder()
                             .dns(KestrelDohDns)
                             .cookieJar(KestrelCookieJar)
-                            .connectTimeout(25, TimeUnit.SECONDS)
-                            .readTimeout(35, TimeUnit.SECONDS)
-                            .writeTimeout(25, TimeUnit.SECONDS)
+                            .addInterceptor { chain ->
+                                val req = chain.request()
+                                val enc = req.header("Accept-Encoding")
+                                val cleanReq = if (enc != null && !enc.equals("identity", ignoreCase = true)) {
+                                    // Removing manual Accept-Encoding BEFORE BridgeInterceptor lets OkHttp
+                                    // negotiate gzip and transparently decompress instead of passing raw bytes.
+                                    req.newBuilder().removeHeader("Accept-Encoding").build()
+                                } else {
+                                    req
+                                }
+                                chain.proceed(cleanReq)
+                            }
+                            .connectTimeout(15, TimeUnit.SECONDS)
+                            .readTimeout(22, TimeUnit.SECONDS)
+                            .writeTimeout(15, TimeUnit.SECONDS)
                             .retryOnConnectionFailure(true)
                             .followRedirects(true)
                             .followSslRedirects(true)

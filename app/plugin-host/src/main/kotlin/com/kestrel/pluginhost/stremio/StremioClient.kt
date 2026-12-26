@@ -12,6 +12,7 @@ import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.net.UnknownHostException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -283,6 +284,8 @@ class StremioClient @Inject constructor(
                     }
                     lastError = IOException("HTTP $code from $url")
                 }
+            } catch (e: UnknownHostException) {
+                throw e
             } catch (e: SocketTimeoutException) {
                 lastError = e
                 if (attempt == maxAttempts) throw e

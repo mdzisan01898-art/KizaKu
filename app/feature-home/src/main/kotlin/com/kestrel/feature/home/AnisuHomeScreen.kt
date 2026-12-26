@@ -351,11 +351,11 @@ fun AnisuHomeScreen(
                 }
         }
 
-        // Keep the skeleton up while providers boot, so the empty box and filter chips never flash.
+        // Keep the skeleton up briefly while providers boot, so empty box and filter chips don't flash.
         var loadGraceOver by remember(activeProviderName) { mutableStateOf(false) }
         LaunchedEffect(activeProviderName, orderedRows.isEmpty()) {
             loadGraceOver = false
-            delay(8_000L)
+            delay(3_000L)
             loadGraceOver = true
         }
         val showHomeSkeleton = orderedRows.isEmpty() &&
@@ -1583,6 +1583,9 @@ fun AnisuPosterCard(
         width = POSTER_REQUEST_WIDTH,
         height = POSTER_REQUEST_HEIGHT
     )
+    val qualityBadge = remember(item.qualityLabel) {
+        item.qualityLabel?.trim()?.takeIf { it.isNotEmpty() }?.take(8)
+    }
     val ratingBadge = remember(showcase.showRatingBadge, item.rating) {
         if (showcase.showRatingBadge) {
             item.rating?.takeIf { it > 0.0 }?.let { "★ ${String.format(Locale.US, "%.1f", it)}" }
@@ -1649,21 +1652,46 @@ fun AnisuPosterCard(
                         )
                 )
             }
-            if (ratingBadge != null) {
-                Box(
+            if (qualityBadge != null || ratingBadge != null) {
+                Row(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(7.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color.Black.copy(alpha = 0.68f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .padding(7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = ratingBadge,
-                        color = Color(0xFFFACC15),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    if (qualityBadge != null) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color.Black.copy(alpha = 0.72f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = qualityBadge,
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    if (ratingBadge != null) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color.Black.copy(alpha = 0.68f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = ratingBadge,
+                                color = Color(0xFFFACC15),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
             }
             if (showcase.showProviderBadge && item.providerName.isNotBlank()) {

@@ -1811,7 +1811,7 @@ fun PlayerScreen(
                 previousEpisode = prevEp,
                 nextEpisode = nextEp,
                 autoPlayNext = plugAutoPlayEnabled,
-                activeSkipSegment = null,
+                activeSkipSegment = activeSkipSegment,
                 upscaleSettings = upscaleState.settings,
                 onUpdateUpscaleSettings = { updated: VideoUpscaleSettings ->
                     upscaleStore.updateSettings { updated }
@@ -1850,7 +1850,16 @@ fun PlayerScreen(
                 onSeekToFraction = { fraction ->
                     if (durationMs > 0L) seekTo((fraction * durationMs).toLong())
                 },
-                onSkipSegment = { segment -> seekTo(segment.endMs) },
+                onSkipSegment = { segment ->
+                    val maxDur = exoPlayer.duration.takeIf { it > 0L } ?: durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE
+                    val targetMs = if (segment.isHeuristic && segment.type == SkipSegmentType.INTRO) {
+                        (exoPlayer.currentPosition + 85_000L).coerceAtMost((maxDur - 1_000L).coerceAtLeast(0L))
+                    } else {
+                        segment.endMs
+                    }
+                    phoneDismissedSkipKeys = phoneDismissedSkipKeys + "${segment.type.name}:${segment.startMs}"
+                    seekTo(targetMs)
+                },
                 onSelectEpisode = { viewModel.playEpisode(it) },
                 onSelectSource = { viewModel.selectStreamSource(it, exoPlayer.currentPosition) },
                 onSelectAudioTrack = { name ->
