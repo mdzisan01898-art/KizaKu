@@ -212,7 +212,7 @@ object DisguisedHlsMediaInterceptor : Interceptor {
             if (available < 8) return response
 
             // Ultra-fast skip for genuine MPEG-TS segments (first byte already 0x47 sync byte)
-            if (isVideoMp2tDeclared && buffered.size > 0L && buffered[0] == TS_SYNC_BYTE) {
+            if (isVideoMp2tDeclared && buffered.size > 0L && buffered[0L] == TS_SYNC_BYTE) {
                 return response
             }
 

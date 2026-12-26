@@ -491,7 +491,6 @@ class TvPlaybackManager(
                 .setExtractorFactory(
                     DefaultHlsExtractorFactory(
                         DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
-                            DefaultTsPayloadReaderFactory.FLAG_IGNORE_H264_STREAM_ERROR or
                             DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS,
                         true
                     )
