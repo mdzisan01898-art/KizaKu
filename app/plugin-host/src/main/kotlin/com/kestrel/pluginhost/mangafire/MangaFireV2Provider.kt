@@ -522,7 +522,7 @@ class MangaFireV2Provider(
             }
             resp.body?.string().orEmpty()
         }
-        val scriptUrl = POLYFILL_SCRIPT_REGEX.find(homeHtml)?.value
+        val scriptUrl = POLYFILL_SCRIPT_REGEX.find(homeHtml)?.value?.let(::resolveMediaUrl)
             ?: throw IOException("MangaFire security script not found on homepage")
         val ctx = resolveWebViewContext()
             ?: throw IOException("WebView unavailable to load MangaFire security keys")
@@ -808,7 +808,7 @@ class MangaFireV2Provider(
         private const val CATALOG_CACHE_TTL_MS = 5 * 60_000L
         private const val DETAILS_CACHE_TTL_MS = 2 * 60_000L
 
-        private val POLYFILL_SCRIPT_REGEX = Regex("""https:[^"']+/polyfill-[^"']+\.js""")
+        private val POLYFILL_SCRIPT_REGEX = Regex("""(?:https?:|//|/)[^"']*/polyfill-[^"']+\.js""")
         private val BLOCKED_SUBRESOURCE_REGEX = Regex(
             """\.(png|jpe?g|gif|webp|avif|svg|ico|bmp|woff2?|ttf|otf|eot|css)(\?|$|#)|doubleclick\.net|googlesyndication\.com|googletagmanager\.com|google-analytics\.com""",
             RegexOption.IGNORE_CASE

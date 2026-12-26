@@ -62,9 +62,17 @@ class HikariAdapter(
         .toSet()
         .ifEmpty { setOf(MediaType.MOVIE, MediaType.TV_SERIES) }
 
-    override val hasCatalog: Boolean by lazy {
-        runCatching { provider.catalogs().isNotEmpty() }.getOrDefault(false)
-    }
+    @Volatile
+    private var knownHasCatalog: Boolean? = null
+
+    override val hasCatalog: Boolean
+        get() {
+            val cached = knownHasCatalog
+            if (cached == true) return true
+            val computed = runCatching { provider.catalogs().isNotEmpty() }.getOrDefault(false)
+            if (computed) knownHasCatalog = true
+            return computed
+        }
 
     override suspend fun getCatalog(page: Int): Result<List<CatalogRow>> =
         sandbox.execute(pluginId = pluginId, timeoutMs = CATALOG_SANDBOX_TIMEOUT_MS, maxRetries = 0) {
@@ -116,7 +124,10 @@ class HikariAdapter(
                                         errors.add(t)
                                         emptyList()
                                     }
-                                }.orEmpty()
+                                } ?: run {
+                                    errors.add(IllegalStateException("Catalog '${cat.name.ifBlank { name }}' timed out"))
+                                    emptyList()
+                                }
 
                                 if (items.isNotEmpty()) {
                                     completedByIndex[index] = CatalogRow(
@@ -147,7 +158,8 @@ class HikariAdapter(
         sandbox.execute(pluginId = pluginId, timeoutMs = 28_000L) {
             val trimmed = query.trim()
             if (trimmed.isBlank()) return@execute emptyList()
-            provider.search(trimmed, page.coerceAtLeast(1)).map(::mapMediaSummary)
+            provider.search(trimmed, page.coerceAtLeast(1))
+                .mapNotNull { runCatching { mapMediaSummary(it) }.getOrNull() }
         }
 
     override suspend fun load(url: String): Result<MediaDetails> =

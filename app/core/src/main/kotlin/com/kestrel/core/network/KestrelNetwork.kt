@@ -364,6 +364,11 @@ object KestrelDohDns : Dns {
         endpointCooldownUntil.clear()
     }
 
+    fun clearNegativeCache() {
+        negativeCache.clear()
+        endpointCooldownUntil.clear()
+    }
+
     override fun lookup(hostname: String): List<InetAddress> {
         val cleanHost = hostname.trim().lowercase()
         if (cleanHost.isEmpty()) throw UnknownHostException(hostname)
@@ -618,6 +623,18 @@ object KestrelNetShieldRuntime {
 object KestrelGlobalInterceptors {
     @Volatile
     var cloudflareDelegate: Interceptor? = null
+
+    @Volatile
+    var cloudflareResetDelegate: (() -> Unit)? = null
+
+    /**
+     * Clears transient Cloudflare host cooldowns and negative DNS entries on explicit retry
+     * or live provider switch so recovered hosts are tried immediately.
+     */
+    fun resetTransientBlocks() {
+        KestrelDohDns.clearNegativeCache()
+        runCatching { cloudflareResetDelegate?.invoke() }
+    }
 
     /**
      * Application interceptor stripping manual `Accept-Encoding` (unless `identity`) BEFORE

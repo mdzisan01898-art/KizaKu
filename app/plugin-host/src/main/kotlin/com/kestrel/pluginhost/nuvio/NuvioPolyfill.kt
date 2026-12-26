@@ -62,6 +62,43 @@ internal object NuvioPolyfill {
               }));
             };
           }
+          if (typeof Object.hasOwn !== 'function') {
+            Object.hasOwn = function(obj, key) {
+              return Object.prototype.hasOwnProperty.call(obj, key);
+            };
+          }
+          if (typeof Array.prototype.findLast !== 'function') {
+            Array.prototype.findLast = function(predicate, thisArg) {
+              for (var i = this.length - 1; i >= 0; i--) {
+                if (predicate.call(thisArg, this[i], i, this)) return this[i];
+              }
+              return undefined;
+            };
+          }
+          if (typeof Array.prototype.findLastIndex !== 'function') {
+            Array.prototype.findLastIndex = function(predicate, thisArg) {
+              for (var i = this.length - 1; i >= 0; i--) {
+                if (predicate.call(thisArg, this[i], i, this)) return i;
+              }
+              return -1;
+            };
+          }
+          if (typeof global.queueMicrotask !== 'function') {
+            global.queueMicrotask = function(fn) {
+              Promise.resolve().then(fn);
+            };
+          }
+          if (typeof global.performance === 'undefined' || typeof global.performance.now !== 'function') {
+            var __perfEpoch = Date.now();
+            global.performance = Object.assign(global.performance || {}, {
+              now: function() { return Date.now() - __perfEpoch; }
+            });
+          }
+          if (typeof global.structuredClone !== 'function') {
+            global.structuredClone = function(val) {
+              return val === undefined ? undefined : JSON.parse(JSON.stringify(val));
+            };
+          }
 
           global.console = {
             log: function() { __nuvioCall(JSON.stringify({ op: 'log', message: Array.prototype.slice.call(arguments).join(' ') })); },
@@ -237,13 +274,42 @@ internal object NuvioPolyfill {
             global.AbortController = function() {
               this.signal = {
                 aborted: false,
+                reason: undefined,
                 addEventListener: function() {},
                 removeEventListener: function() {},
-                dispatchEvent: function() { return true; }
+                dispatchEvent: function() { return true; },
+                throwIfAborted: function() {
+                  if (this.aborted) throw this.reason || new Error('The operation was aborted.');
+                }
               };
-              this.abort = function() {
+              this.abort = function(reason) {
                 this.signal.aborted = true;
+                this.signal.reason = reason;
               };
+            };
+          }
+          if (typeof global.AbortSignal === 'undefined') {
+            global.AbortSignal = {
+              abort: function(reason) {
+                var c = new global.AbortController();
+                c.abort(reason);
+                return c.signal;
+              },
+              timeout: function(ms) {
+                var c = new global.AbortController();
+                if (typeof global.setTimeout === 'function') {
+                  global.setTimeout(function() { c.abort(new Error('TimeoutError')); }, Number(ms) || 0);
+                }
+                return c.signal;
+              },
+              any: function(signals) {
+                var c = new global.AbortController();
+                var list = Array.from(signals || []);
+                for (var i = 0; i < list.length; i++) {
+                  if (list[i] && list[i].aborted) { c.abort(list[i].reason); break; }
+                }
+                return c.signal;
+              }
             };
           }
 
@@ -268,6 +334,24 @@ internal object NuvioPolyfill {
               var m = this._map;
               Object.keys(m).forEach(function(k) { cb(m[k], k); });
             };
+            global.Headers.prototype.getSetCookie = function() {
+              var v = this.get('set-cookie');
+              return v ? String(v).split('\n').filter(Boolean) : [];
+            };
+            global.Headers.prototype.entries = function() {
+              var m = this._map;
+              return Object.keys(m).map(function(k) { return [k, m[k]]; });
+            };
+            global.Headers.prototype.keys = function() { return Object.keys(this._map); };
+            global.Headers.prototype.values = function() {
+              var m = this._map;
+              return Object.keys(m).map(function(k) { return m[k]; });
+            };
+            if (typeof Symbol !== 'undefined' && Symbol.iterator) {
+              global.Headers.prototype[Symbol.iterator] = function() {
+                return this.entries()[Symbol.iterator]();
+              };
+            }
           }
 
           if (typeof global.URLSearchParams === 'undefined') {
@@ -317,6 +401,14 @@ internal object NuvioPolyfill {
               var selfParams = this;
               this._entries.forEach(function(e) { cb(e[1], e[0], selfParams); });
             };
+            global.URLSearchParams.prototype.entries = function() { return this._entries.slice(); };
+            global.URLSearchParams.prototype.keys = function() { return this._entries.map(function(e) { return e[0]; }); };
+            global.URLSearchParams.prototype.values = function() { return this._entries.map(function(e) { return e[1]; }); };
+            if (typeof Symbol !== 'undefined' && Symbol.iterator) {
+              global.URLSearchParams.prototype[Symbol.iterator] = function() {
+                return this._entries[Symbol.iterator]();
+              };
+            }
             global.URLSearchParams.prototype.toString = function() {
               return this._entries.map(function(e) {
                 return encodeURIComponent(e[0]) + '=' + encodeURIComponent(e[1]);
@@ -1444,6 +1536,7 @@ internal object NuvioPolyfill {
           global.require = function(modName) {
             var name = String(modName || '').toLowerCase();
             if (name === 'ws' || name === 'isomorphic-ws') return global.WebSocket;
+            if (name === 'buffer' || name === 'node:buffer') return { Buffer: global.Buffer };
             if (name.indexOf('cheerio') >= 0) return global.cheerio;
             if (name === 'node-fetch' || name === 'cross-fetch' || name === 'undici') return global.fetch;
             if (name === 'crypto-js' || name.indexOf('crypto-js/') >= 0) return global.CryptoJS;

@@ -41,7 +41,14 @@ class TvServerManager @Inject constructor(
             maxRequests = 48
             maxRequestsPerHost = 12
         }
-        baseOkHttpClient.newBuilder()
+        val builder = baseOkHttpClient.newBuilder()
+        builder.interceptors().removeAll {
+            it === com.kestrel.core.network.KestrelGlobalInterceptors.cloudflareBypass ||
+                it === com.kestrel.core.network.DisguisedHlsMediaInterceptor
+        }
+        builder
+            .addInterceptor(com.kestrel.core.network.DisguisedHlsMediaInterceptor)
+            .addInterceptor(com.kestrel.core.network.KestrelGlobalInterceptors.cloudflareBypass)
             .dispatcher(streamDispatcher)
             .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
             .connectTimeout(18, TimeUnit.SECONDS)

@@ -61,7 +61,7 @@ class CloudStreamAdapter(
     override suspend fun getCatalog(page: Int): Result<List<CatalogRow>> =
         sandbox.execute(
             pluginId = pluginId,
-            timeoutMs = maxOf(api.getMainPageTimeoutMs ?: 0L, 30_000L),
+            timeoutMs = maxOf(api.getMainPageTimeoutMs ?: 0L, 36_000L),
             maxRetries = 0
         ) {
             if (!api.hasMainPage) return@execute emptyList()
@@ -101,7 +101,7 @@ class CloudStreamAdapter(
                                     horizontalImages = section.horizontalImages
                                 )
                                 var firstError: Throwable? = null
-                                var response = withTimeoutOrNull(12_000L) {
+                                var response = withTimeoutOrNull(18_000L) {
                                     try {
                                         api.getMainPage(sectionPage, req)
                                     } catch (ce: CancellationException) {
@@ -112,6 +112,9 @@ class CloudStreamAdapter(
                                         null
                                     }
                                 }
+                                if (response == null && firstError == null) {
+                                    sectionErrors.add(IllegalStateException("Section '${section.name.ifBlank { name }}' timed out"))
+                                }
                                 val isFatal = firstError is UnknownHostException ||
                                     firstError is SSLHandshakeException ||
                                     firstError?.message?.let { msg ->
@@ -119,7 +122,7 @@ class CloudStreamAdapter(
                                     } == true
                                 if (response == null && !isFatal) {
                                     delay(200L)
-                                    response = withTimeoutOrNull(8_000L) {
+                                    response = withTimeoutOrNull(10_000L) {
                                         try {
                                             api.getMainPage(sectionPage, req)
                                         } catch (ce: CancellationException) {
@@ -163,7 +166,7 @@ class CloudStreamAdapter(
         private const val MAX_SECTIONS_PER_HOME_BATCH = 8
         private const val MAX_ITEMS_PER_CATALOG_ROW = 50
         private const val MAX_ROWS_PER_PROVIDER_CALL = 18
-        private const val CATALOG_SOFT_BUDGET_MS = 18_000L
+        private const val CATALOG_SOFT_BUDGET_MS = 26_000L
     }
 
     override suspend fun search(query: String, page: Int): Result<List<MediaSummary>> =

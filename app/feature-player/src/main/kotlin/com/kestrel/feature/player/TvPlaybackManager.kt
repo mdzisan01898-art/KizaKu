@@ -28,6 +28,7 @@ import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
@@ -472,10 +473,22 @@ class TvPlaybackManager(
 
         val startPosition = resumePositionMs.coerceAtLeast(0L)
         exoPlayer.volume = 1f
-        if (startPosition > 0L) {
-            exoPlayer.setMediaItem(mediaItemBuilder.build(), startPosition)
+        val builtItem = mediaItemBuilder.build()
+        val isLocal = KestrelDecoderCompat.isLocalSource(source.url)
+        if (mimeType == MimeTypes.APPLICATION_M3U8 && !isLocal) {
+            val hlsSource = HlsMediaSource.Factory(dataSourceFactory)
+                .setAllowChunklessPreparation(false)
+                .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(8))
+                .createMediaSource(builtItem)
+            if (startPosition > 0L) {
+                exoPlayer.setMediaSource(hlsSource, startPosition)
+            } else {
+                exoPlayer.setMediaSource(hlsSource)
+            }
+        } else if (startPosition > 0L) {
+            exoPlayer.setMediaItem(builtItem, startPosition)
         } else {
-            exoPlayer.setMediaItem(mediaItemBuilder.build())
+            exoPlayer.setMediaItem(builtItem)
         }
         exoPlayer.prepare()
         exoPlayer.playWhenReady = true

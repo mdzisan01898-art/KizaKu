@@ -641,8 +641,12 @@ class NuvioJsEngine @Inject constructor(
                                     evaluate<Unit>(scriptCode + "\n;undefined;", "$scraperId.js")
                                 }.exceptionOrNull()
                                 if (scriptError != null) {
+                                    val firstLine = scriptError.message?.lineSequence()
+                                        ?.map { it.trim() }
+                                        ?.firstOrNull { it.isNotEmpty() }
+                                        ?: "Script evaluation error"
                                     return@quickJs JSONObject()
-                                        .put("error", scriptError.message ?: "Script evaluation error")
+                                        .put("error", firstLine)
                                         .toString()
                                 }
                             }
@@ -650,8 +654,12 @@ class NuvioJsEngine @Inject constructor(
                                 evaluate<Unit>(callScript + "\n;undefined;", "nuvio-invoke.js")
                             }.exceptionOrNull()
                             if (invokeError != null && capturedJson.get() == null) {
+                                val firstLine = invokeError.message?.lineSequence()
+                                    ?.map { it.trim() }
+                                    ?.firstOrNull { it.isNotEmpty() }
+                                    ?: "Script invocation error"
                                 return@quickJs JSONObject()
-                                    .put("error", invokeError.message ?: "Script invocation error")
+                                    .put("error", firstLine)
                                     .toString()
                             }
 
@@ -1436,7 +1444,7 @@ class NuvioJsEngine @Inject constructor(
                 .connectTimeout(8_000L.coerceAtMost(bucketMs), TimeUnit.MILLISECONDS)
                 .readTimeout(bucketMs, TimeUnit.MILLISECONDS)
                 .writeTimeout(12_000L, TimeUnit.MILLISECONDS)
-                .callTimeout((bucketMs + 22_000L).coerceAtMost(42_000L), TimeUnit.MILLISECONDS)
+                .callTimeout((bucketMs + 14_000L).coerceAtMost(32_000L), TimeUnit.MILLISECONDS)
                 .followRedirects(followRedirects)
                 .followSslRedirects(followRedirects)
                 .build()

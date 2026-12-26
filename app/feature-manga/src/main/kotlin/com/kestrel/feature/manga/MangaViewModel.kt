@@ -512,10 +512,7 @@ class MangaReaderViewModel @Inject constructor(
                 }
                 .onFailure { err ->
                     val msg = err.message.orEmpty()
-                    val needsChapterRefresh = allowAutoRefreshChapters && (
-                        msg.contains("refresh chapter", ignoreCase = true) ||
-                            msg.contains("refresh manga", ignoreCase = true)
-                        )
+                    val needsChapterRefresh = allowAutoRefreshChapters && isStaleChapterListError(msg)
                     if (needsChapterRefresh) {
                         val refreshed = mangaRepository.loadMangaDetails(extensionId, sourceId, mangaUrl).getOrNull()
                         if (refreshed != null && refreshed.chapters.isNotEmpty()) {
@@ -557,12 +554,15 @@ class MangaReaderViewModel @Inject constructor(
         return fallbackIndex.coerceIn(0, chapters.lastIndex)
     }
 
+    private fun isStaleChapterListError(msg: String): Boolean {
+        val lower = msg.lowercase()
+        return lower.contains("refresh") && (lower.contains("chapter") || lower.contains("manga"))
+    }
+
     fun reloadCurrentChapter() {
         val st = _uiState.value
         val msg = st.pagesError.orEmpty()
-        if (msg.contains("refresh chapter", ignoreCase = true) ||
-            msg.contains("refresh manga", ignoreCase = true)
-        ) {
+        if (isStaleChapterListError(msg)) {
             val prevChapter = st.currentChapter
             _uiState.update { it.copy(isLoadingPages = true, pagesError = null, pages = emptyList()) }
             viewModelScope.launch {

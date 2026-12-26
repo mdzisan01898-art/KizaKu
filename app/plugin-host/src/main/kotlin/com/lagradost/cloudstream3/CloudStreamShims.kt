@@ -104,21 +104,10 @@ open class CloudStreamApp : Application() {
                         val updated = client.newBuilder()
                             .dns(KestrelDohDns)
                             .cookieJar(KestrelCookieJar)
-                            .addInterceptor { chain ->
-                                val req = chain.request()
-                                val enc = req.header("Accept-Encoding")
-                                val cleanReq = if (enc != null && !enc.equals("identity", ignoreCase = true)) {
-                                    // Removing manual Accept-Encoding BEFORE BridgeInterceptor lets OkHttp
-                                    // negotiate gzip and transparently decompress instead of passing raw bytes.
-                                    req.newBuilder().removeHeader("Accept-Encoding").build()
-                                } else {
-                                    req
-                                }
-                                chain.proceed(cleanReq)
-                            }
+                            .addInterceptor(com.kestrel.core.network.KestrelGlobalInterceptors.acceptEncodingSanitizer)
                             .addInterceptor(com.kestrel.core.network.KestrelGlobalInterceptors.cloudflareBypass)
                             .connectTimeout(15, TimeUnit.SECONDS)
-                            .readTimeout(22, TimeUnit.SECONDS)
+                            .readTimeout(28, TimeUnit.SECONDS)
                             .writeTimeout(15, TimeUnit.SECONDS)
                             .retryOnConnectionFailure(true)
                             .followRedirects(true)

@@ -123,8 +123,9 @@ class KestrelApplication : HikariApp() {
         // and a lowered priority would stay on them for later image, disk and UI-state work.
         appScope.launch {
             runCatching {
-                KestrelGlobalInterceptors.cloudflareDelegate =
-                    CloudflareInterceptor(this@KestrelApplication)
+                val cfInterceptor = CloudflareInterceptor(this@KestrelApplication)
+                KestrelGlobalInterceptors.cloudflareDelegate = cfInterceptor
+                KestrelGlobalInterceptors.cloudflareResetDelegate = { cfInterceptor.clearFailedHosts() }
             }
             val client = okHttpClient.get()
             runCatching { Http.init(this@KestrelApplication, client) }

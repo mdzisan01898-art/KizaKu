@@ -428,7 +428,7 @@ private class DirectTsundokuNovelProvider(
                 if (!k.equals("Origin", ignoreCase = true) && v.isNotBlank()) put(k, v)
             }
             if (keys.none { it.equals("User-Agent", ignoreCase = true) }) {
-                put("User-Agent", "Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36")
+                put("User-Agent", com.kestrel.core.network.KestrelCookieJar.getEffectiveUserAgent(baseUrl))
             }
             if (baseUrl.isNotBlank() && keys.none { it.equals("Referer", ignoreCase = true) }) {
                 put("Referer", "${baseUrl.trimEnd('/')}/")

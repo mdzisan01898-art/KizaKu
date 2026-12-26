@@ -59,6 +59,10 @@ class CloudflareInterceptor(
     private val failedHosts = ConcurrentHashMap<String, Long>()
     private val inFlightUrls = ThreadLocal.withInitial { HashSet<String>() }
 
+    fun clearFailedHosts() {
+        failedHosts.clear()
+    }
+
     override fun intercept(chain: Interceptor.Chain): Response {
         var request = chain.request()
         val urlString = request.url.toString()
@@ -116,7 +120,8 @@ class CloudflareInterceptor(
         val now = System.currentTimeMillis()
         val failedUntil = failedHosts[host]
         if (failedUntil != null && now < failedUntil) {
-            return response
+            response.close()
+            throw IOException("Cloudflare protection recently blocked $host (HTTP ${response.code})")
         }
 
         val isGet = request.method.equals("GET", ignoreCase = true)
@@ -132,11 +137,25 @@ class CloudflareInterceptor(
         val responseContentType = response.header("Content-Type").orEmpty()
         response.close()
 
-        if (!webViewSemaphore.tryAcquire(WEBVIEW_WAIT_SECONDS, TimeUnit.SECONDS)) {
+        var acquired = false
+        val waitDeadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(WEBVIEW_WAIT_SECONDS)
+        while (System.nanoTime() < waitDeadlineNs) {
+            if (chain.call().isCanceled()) {
+                throw IOException("Canceled while waiting for Cloudflare solver")
+            }
+            if (webViewSemaphore.tryAcquire(1L, TimeUnit.SECONDS)) {
+                acquired = true
+                break
+            }
+        }
+        if (!acquired) {
             throw IOException("Cloudflare challenge queue busy for $host")
         }
 
         val solved = try {
+            if (chain.call().isCanceled()) {
+                throw IOException("Canceled before solving Cloudflare for $host")
+            }
             // Re-check if another concurrent request solved Cloudflare for this host while we waited.
             val freshCookies = readCombinedCookies(urlString)
             val freshUa = KestrelCookieJar.getUserAgentForHost(urlString)
@@ -148,7 +167,11 @@ class CloudflareInterceptor(
                     .header("Cookie", mergeCookies(request.header("Cookie"), freshCookies))
                     .build()
                 val quickResp = runCatching { chain.proceed(quickRetry) }.getOrNull()
-                if (quickResp != null && quickResp.isSuccessful && !inspectChallenge(quickResp, urlString).isChallenge) {
+                if (quickResp != null &&
+                    !inspectChallenge(quickResp, urlString).isChallenge &&
+                    quickResp.code != 403 &&
+                    quickResp.code != 503
+                ) {
                     return quickResp
                 }
                 quickResp?.close()
@@ -158,7 +181,8 @@ class CloudflareInterceptor(
                 originalUrl = urlString,
                 originUrl = originUrl,
                 requestHeaders = extractSafeHeaders(request),
-                fetchTargetAfterSolve = isGet && isAjaxLike
+                fetchTargetAfterSolve = isGet && isAjaxLike,
+                isCanceled = { chain.call().isCanceled() }
             )
         } finally {
             webViewSemaphore.release()
@@ -201,6 +225,11 @@ class CloudflareInterceptor(
                         !KestrelCookieJar.isCloudflareOrWafHtml(solved.renderedHtml))
                 )
             if (!canSynthesize) {
+                if (retryCheck.isChallenge || retryResponse.code in listOf(403, 503)) {
+                    val retryCode = retryResponse.code
+                    retryResponse.close()
+                    throw IOException("Cloudflare protection persisted for $host (HTTP $retryCode)")
+                }
                 return retryResponse
             }
             retryResponse.close()
@@ -261,6 +290,14 @@ class CloudflareInterceptor(
         val contentType = response.header("Content-Type").orEmpty().lowercase()
         val server = response.header("Server").orEmpty().lowercase()
         val hasCfHeader = server.contains("cloudflare") || !response.header("cf-ray").isNullOrBlank()
+        // Never run WebView challenge solving for binary media/stream responses unless explicitly mitigated.
+        if (contentType.startsWith("video/") ||
+            contentType.startsWith("audio/") ||
+            contentType.contains("mpegurl") ||
+            contentType.contains("dash+xml")
+        ) {
+            return ChallengeInfo(false)
+        }
         val isTextLike = contentType.isBlank() ||
             "text/html" in contentType ||
             "application/json" in contentType ||
@@ -381,7 +418,8 @@ class CloudflareInterceptor(
         originalUrl: String,
         originUrl: String,
         requestHeaders: Map<String, String>,
-        fetchTargetAfterSolve: Boolean
+        fetchTargetAfterSolve: Boolean,
+        isCanceled: () -> Boolean
     ): SolveResult? {
         val latch = CountDownLatch(1)
         val finished = AtomicBoolean(false)
@@ -585,7 +623,14 @@ class CloudflareInterceptor(
             }
         }
 
-        latch.await(CHALLENGE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        val challengeDeadlineNs = System.nanoTime() + TimeUnit.SECONDS.toNanos(CHALLENGE_TIMEOUT_SECONDS)
+        while (!finished.get() && System.nanoTime() < challengeDeadlineNs) {
+            if (isCanceled()) {
+                complete(null)
+                break
+            }
+            latch.await(1L, TimeUnit.SECONDS)
+        }
 
         handler.post {
             runCatching {
@@ -655,9 +700,14 @@ class CloudflareInterceptor(
             lower.endsWith(".png") || lower.endsWith(".webp") ||
             lower.endsWith(".avif") || lower.endsWith(".gif") ||
             lower.endsWith(".svg") || lower.endsWith(".ico") ||
-            lower.endsWith(".mp4") || lower.endsWith(".m3u8") ||
-            lower.endsWith(".ts") || lower.endsWith(".woff2") ||
-            lower.endsWith(".css")
+            lower.endsWith(".mp4") || lower.endsWith(".mkv") ||
+            lower.endsWith(".webm") || lower.endsWith(".m3u8") ||
+            lower.endsWith(".mpd") || lower.endsWith(".m4s") ||
+            lower.endsWith(".aac") || lower.endsWith(".ts") ||
+            lower.endsWith(".woff2") || lower.endsWith(".woff") ||
+            lower.endsWith(".ttf") || lower.endsWith(".otf") ||
+            lower.endsWith(".css") || lower.endsWith(".js") ||
+            lower.endsWith(".mjs") || lower.endsWith(".map")
     }
 
     private fun decodeJsString(raw: String?): String? {
@@ -697,10 +747,10 @@ class CloudflareInterceptor(
             "api.aniskip.com",
             "api.introdb.app"
         )
-        private const val WEBVIEW_WAIT_SECONDS = 25L
-        private const val CHALLENGE_TIMEOUT_SECONDS = 24L
+        private const val WEBVIEW_WAIT_SECONDS = 14L
+        private const val CHALLENGE_TIMEOUT_SECONDS = 18L
         private const val COOKIE_POLL_MS = 450L
-        private const val FAILED_HOST_COOLDOWN_MS = 12_000L
+        private const val FAILED_HOST_COOLDOWN_MS = 8_000L
         private val CHALLENGE_MARKERS = listOf(
             "cf-browser-verification",
             "cf_chl_opt",

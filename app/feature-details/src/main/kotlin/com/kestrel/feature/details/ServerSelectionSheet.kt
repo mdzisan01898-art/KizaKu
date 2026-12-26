@@ -406,29 +406,43 @@ internal fun ServerSelectionSheet(
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Row(
+                                            Column(
                                                 modifier = Modifier.weight(1f),
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                verticalAlignment = Alignment.CenterVertically
+                                                verticalArrangement = Arrangement.spacedBy(1.dp)
                                             ) {
-                                                if (isChosen) {
-                                                    Icon(
-                                                        imageVector = Icons.Outlined.Check,
-                                                        contentDescription = null,
-                                                        tint = TextPrimary,
-                                                        modifier = Modifier.size(16.dp)
+                                                Row(
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    if (isChosen) {
+                                                        Icon(
+                                                            imageVector = Icons.Outlined.Check,
+                                                            contentDescription = null,
+                                                            tint = TextPrimary,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    } else {
+                                                        Spacer(modifier = Modifier.size(16.dp))
+                                                    }
+                                                    Text(
+                                                        text = provider.providerName,
+                                                        color = TextPrimary,
+                                                        fontSize = 14.sp,
+                                                        fontWeight = if (isChosen) FontWeight.SemiBold else FontWeight.Normal,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
                                                     )
-                                                } else {
-                                                    Spacer(modifier = Modifier.size(16.dp))
                                                 }
-                                                Text(
-                                                    text = provider.providerName,
-                                                    color = TextPrimary,
-                                                    fontSize = 14.sp,
-                                                    fontWeight = if (isChosen) FontWeight.SemiBold else FontWeight.Normal,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
+                                                if (!provider.isFetching && !provider.errorMessage.isNullOrBlank() && provider.streams.isEmpty()) {
+                                                    Text(
+                                                        text = provider.errorMessage!!.lineSequence().firstOrNull().orEmpty(),
+                                                        color = ErrorRed.copy(alpha = 0.85f),
+                                                        fontSize = 10.5.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.padding(start = 24.dp)
+                                                    )
+                                                }
                                             }
                                             when {
                                                 provider.isFetching -> CircularProgressIndicator(
@@ -819,6 +833,13 @@ internal fun ServerSelectionSheet(
                                 )
                                 val detailMsg = activeProvider?.errorMessage
                                     ?: linkError
+                                    ?: providerPool
+                                        .filter { !it.errorMessage.isNullOrBlank() && it.streams.isEmpty() }
+                                        .take(3)
+                                        .takeIf { it.isNotEmpty() }
+                                        ?.joinToString("\n") { p ->
+                                            "${p.providerName}: ${p.errorMessage!!.lineSequence().firstOrNull().orEmpty().take(90)}"
+                                        }
                                     ?: "Try switching providers, adjusting filters, or entering a custom query."
                                 Text(
                                     text = detailMsg,

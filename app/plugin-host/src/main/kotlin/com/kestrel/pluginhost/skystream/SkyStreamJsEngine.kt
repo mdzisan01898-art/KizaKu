@@ -101,6 +101,10 @@ class SkyStreamJsEngine @Inject constructor(
             };
 
             globalThis.http_get = async function(url, headers, cb) {
+              if (url && typeof url === 'object' && typeof url.url === 'string') {
+                headers = headers || url.headers || {};
+                url = url.url;
+              }
               if (typeof headers === 'function') {
                 cb = headers;
                 headers = {};
@@ -142,6 +146,11 @@ class SkyStreamJsEngine @Inject constructor(
             };
 
             globalThis.http_post = async function(url, arg2, arg3, cb) {
+              if (url && typeof url === 'object' && typeof url.url === 'string') {
+                arg2 = arg2 || url.headers || {};
+                arg3 = arg3 !== undefined ? arg3 : url.body;
+                url = url.url;
+              }
               var headers = {};
               var body = '';
               var inferredJson = false;
@@ -388,6 +397,13 @@ class SkyStreamJsEngine @Inject constructor(
                       resolve({ success: false, message: 'Empty SkyStream response' });
                     }
                   };
+                  var formatErr = function(err) {
+                    if (!err) return 'Unknown error';
+                    var name = err.name ? String(err.name) : '';
+                    var msg = err.message ? String(err.message) : String(err);
+                    if (msg.indexOf('at ') === 0 && name) return name + ': ' + msg;
+                    return (name && msg.indexOf(name) !== 0) ? (name + ': ' + msg) : msg;
+                  };
                   var callArgs = argList.concat([done]);
                   var maybePromise = fn.apply(globalThis, callArgs);
                   if (maybePromise && typeof maybePromise.then === 'function') {
@@ -398,14 +414,17 @@ class SkyStreamJsEngine @Inject constructor(
                     }).catch(function(err) {
                       if (!settled) {
                         settled = true;
-                        resolve({ success: false, message: (err && err.message) ? String(err.message) : String(err) });
+                        resolve({ success: false, message: formatErr(err) });
                       }
                     });
                   } else if (maybePromise !== undefined && !settled) {
                     done(maybePromise);
                   }
                 } catch (e) {
-                  resolve({ success: false, message: (e && e.message) ? String(e.message) : String(e) });
+                  var errName = (e && e.name) ? String(e.name) : '';
+                  var errMsg = (e && e.message) ? String(e.message) : String(e);
+                  var fullMsg = (errName && errMsg.indexOf(errName) !== 0) ? (errName + ': ' + errMsg) : errMsg;
+                  resolve({ success: false, message: fullMsg });
                 }
               });
             };

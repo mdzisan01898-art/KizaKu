@@ -182,9 +182,30 @@ class CatalogRepositoryImpl @Inject constructor(
         val alreadyLoaded = providerFilterId != null &&
             runtimeLoader.activeProviders.first().any { it.providerId == providerFilterId }
         if (!alreadyLoaded) syncEnabledPlugins(force = false)
-        val matching = runtimeLoader.activeProviders.first()
-            .filter { it.hasCatalog }
-            .filter { providerFilterId == null || it.providerId == providerFilterId }
+        var activeNow = runtimeLoader.activeProviders.first()
+        var matching = if (providerFilterId != null) {
+            val direct = activeNow.filter { it.providerId == providerFilterId }
+            if (direct.isNotEmpty()) direct else {
+                syncEnabledPlugins(force = true)
+                activeNow = runtimeLoader.activeProviders.first()
+                activeNow.filter { it.providerId == providerFilterId }.ifEmpty {
+                    listOfNotNull(runtimeLoader.getProvider(providerFilterId))
+                }
+            }
+        } else {
+            activeNow.filter { it.hasCatalog }
+        }
+        if (providerFilterId != null && matching.isEmpty()) {
+            send(
+                ProviderCatalogResult(
+                    providerId = providerFilterId,
+                    providerName = providerFilterId.substringAfter(':'),
+                    rows = emptyList(),
+                    errorMessage = "Provider is still initializing or unavailable. Tap Retry."
+                )
+            )
+            return@channelFlow
+        }
 
         val providers = if (providerFilterId == null) {
             val seenNuvioNiches = HashSet<NuvioNiche>()
@@ -206,14 +227,15 @@ class CatalogRepositoryImpl @Inject constructor(
             matching
         }
 
+        val timeoutMs = if (providerFilterId != null) SINGLE_PROVIDER_CATALOG_TIMEOUT_MS else PROVIDER_CATALOG_TIMEOUT_MS
         val semaphore = Semaphore(if (providerFilterId != null) 2 else MAX_CONCURRENT_CATALOG_PROVIDERS)
         supervisorScope {
             providers.forEach { provider ->
                 launch {
                     val item = semaphore.withPermit {
-                        val result = withTimeoutOrNull(PROVIDER_CATALOG_TIMEOUT_MS) {
+                        val result = withTimeoutOrNull(timeoutMs) {
                             provider.getCatalog(page)
-                        } ?: Result.failure(IllegalStateException("Provider timed out"))
+                        } ?: Result.failure(IllegalStateException("Provider timed out after ${timeoutMs / 1000L}s"))
                         ProviderCatalogResult(
                             providerId = provider.providerId,
                             providerName = provider.name,
@@ -1015,7 +1037,16 @@ class CatalogRepositoryImpl @Inject constructor(
                         .trim()
                 }
                 if (query.isBlank()) return Result.success(ResolvedLinks())
-                val searchResults = provider.search(query, 1).getOrElse { return Result.failure(it) }
+                var searchResults = provider.search(query, 1).getOrElse { return Result.failure(it) }
+                if (searchResults.isEmpty()) {
+                    val relaxedQuery = query
+                        .replace(Regex("[:\\-–—'’\"!?]+"), " ")
+                        .replace(Regex("\\s+"), " ")
+                        .trim()
+                    if (relaxedQuery.isNotBlank() && !relaxedQuery.equals(query, ignoreCase = true)) {
+                        searchResults = provider.search(relaxedQuery, 1).getOrDefault(emptyList())
+                    }
+                }
                 val bestMatch = pickBestSummaryMatch(
                     results = searchResults,
                     title = query,
@@ -1028,12 +1059,15 @@ class CatalogRepositoryImpl @Inject constructor(
                 val linkData = if (loaded.episodes.isNotEmpty()) {
                     val s = target.season ?: 1
                     val e = target.episode ?: 1
+                    val distinctSeasons = loaded.episodes.mapNotNull { it.season }.distinct().size
                     val matchedEp = loaded.episodes.firstOrNull { ep ->
                         (ep.season == null || ep.season == s) && ep.episodeNumber == e
                     } ?: if (target.season == null && target.episode == null) {
                         loaded.episodes.firstOrNull()
+                    } else if (distinctSeasons <= 1) {
+                        loaded.episodes.firstOrNull { ep -> ep.episodeNumber == e }
                     } else {
-                        loaded.episodes.firstOrNull { ep -> ep.season == s && ep.episodeNumber == e }
+                        null
                     }
                     matchedEp?.dataUrl ?: return Result.success(ResolvedLinks())
                 } else {
@@ -1287,12 +1321,21 @@ class CatalogRepositoryImpl @Inject constructor(
                 val targetCoverage = intersection.toDouble() / targetTokens.size
                 val itemCoverage = intersection.toDouble() / itemTokens.size
                 when {
-                    targetCoverage >= 0.99 && itemCoverage >= 0.70 -> score += 95
-                    jaccard >= 0.72 -> score += (80 * jaccard).toInt()
+                    targetCoverage >= 0.99 && itemCoverage >= 0.60 -> score += 95
+                    targetCoverage >= 0.99 && normTarget.length >= 4 -> score += 80
+                    jaccard >= 0.65 -> score += (82 * jaccard).toInt()
                     (targetTokens.size >= 2 || normTarget.length >= 6) &&
-                        targetCoverage >= 0.85 && itemCoverage >= 0.55 -> score += 62
+                        targetCoverage >= 0.85 && itemCoverage >= 0.45 -> score += 62
+                    normItem.length >= 4 && normTarget.length >= 4 &&
+                        (normItem.contains(normTarget) || normTarget.contains(normItem)) &&
+                        minOf(normItem.length, normTarget.length).toDouble() /
+                        maxOf(normItem.length, normTarget.length).coerceAtLeast(1) >= 0.55 -> score += 68
                     else -> continue
                 }
+            } else if (normItem.length >= 4 && normTarget.length >= 4 &&
+                (normItem.contains(normTarget) || normTarget.contains(normItem))
+            ) {
+                score += 65
             } else {
                 continue
             }
@@ -1301,7 +1344,7 @@ class CatalogRepositoryImpl @Inject constructor(
                 val diff = abs(year - item.year!!)
                 if (diff == 0) score += 40 else if (diff == 1) score += 15
             }
-            if (score >= 65 && score > bestScore) {
+            if (score >= 60 && score > bestScore) {
                 bestScore = score
                 best = item
             }
@@ -1312,13 +1355,21 @@ class CatalogRepositoryImpl @Inject constructor(
     private fun tokenizeTitle(raw: String): Set<String> {
         val stopWords = setOf(
             "the", "a", "an", "of", "and", "in", "on", "to", "for", "with",
-            "sub", "dub", "eng", "hindi", "dual", "audio", "hd", "4k", "1080p",
-            "720p", "480p", "webrip", "webdl", "bluray", "uncensored", "full", "movie", "series"
+            "sub", "dub", "eng", "english", "hindi", "dual", "multi", "audio", "hd", "uhd", "fhd", "sd",
+            "4k", "2160p", "1440p", "1080p", "720p", "480p", "360p", "hdr", "hdr10", "sdr", "dv", "dolby",
+            "vision", "atmos", "webrip", "webdl", "web", "dl", "bluray", "bdrip", "brrip", "hdrip", "cam",
+            "hdcam", "telesync", "tc", "ts", "predvd", "dvdscr", "hevc", "h264", "h265", "x264", "x265",
+            "10bit", "8bit", "aac", "eac3", "ac3", "ddp", "ddp5", "dd5", "esub", "esubs", "msub", "msubs",
+            "tamil", "telugu", "malayalam", "kannada", "bengali", "punjabi", "korean", "japanese", "chinese",
+            "spanish", "french", "german", "italian", "uncensored", "uncut", "unrated", "extended",
+            "remastered", "imax", "proper", "repack", "org", "nf", "amzn", "dsnp", "hmax", "full",
+            "movie", "series", "complete", "season", "seasons", "all", "episodes", "ova", "ona", "tv"
         )
         return raw
             .lowercase(Locale.US)
             .replace(Regex("""\(\d{4}\)"""), " ")
             .replace(Regex("""\[[^\]]*]"""), " ")
+            .replace(Regex("""\b(?:19|20)\d{2}\b$"""), " ")
             .replace(Regex("""[^a-z0-9]+"""), " ")
             .trim()
             .split(" ")
@@ -1335,7 +1386,11 @@ class CatalogRepositoryImpl @Inject constructor(
         .lowercase(Locale.US)
         .replace(Regex("""\(\d{4}\)"""), "")
         .replace(Regex("""\[[^\]]*]"""), "")
-        .replace(Regex("""\b(hindi|english|bengali|dual audio|sub|dub|4k|1080p|720p|480p|web-?dl|bluray)\b"""), "")
+        .replace(
+            Regex("""\b(hindi|english|bengali|tamil|telugu|malayalam|kannada|punjabi|korean|japanese|dual\s*audio|multi\s*audio|sub|dub|esubs?|msubs?|4k|uhd|fhd|hd|2160p|1440p|1080p|720p|480p|360p|hdr10?|sdr|hevc|x264|x265|h264|h265|10bit|aac|eac3|ac3|ddp\d?|web-?dl|web-?rip|blu-?ray|hdrip|hdcam|cam|predvd|dvdscr|uncut|unrated|extended|remastered|imax|proper|repack)\b"""),
+            ""
+        )
+        .replace(Regex("""\b(?:19|20)\d{2}\b$"""), "")
         .replace(Regex("[^a-z0-9]"), "")
 
     private fun findConfiguredTmdbKey(providers: List<SourceProvider>): String? {
@@ -1603,7 +1658,8 @@ class CatalogRepositoryImpl @Inject constructor(
         private const val MAX_CONCURRENT_SERVER_SEARCH = 14
         private const val MAX_CONCURRENT_JS_SERVER_SEARCH = 4
         private const val MAX_CONCURRENT_PLUGIN_LOADS = 6
-        private const val PROVIDER_CATALOG_TIMEOUT_MS = 30_000L
+        private const val PROVIDER_CATALOG_TIMEOUT_MS = 32_000L
+        private const val SINGLE_PROVIDER_CATALOG_TIMEOUT_MS = 42_000L
         private const val MAX_DETAILS_CACHE = 64
         private const val MAX_LINKS_CACHE = 48
         private const val DETAILS_CACHE_TTL_MS = 10L * 60L * 1000L
