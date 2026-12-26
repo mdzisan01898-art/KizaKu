@@ -14,12 +14,14 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.dash.DashMediaSource
+import androidx.media3.exoplayer.hls.DefaultHlsExtractorFactory
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import com.kestrel.domain.model.StreamFormat
 import com.kestrel.domain.model.StreamSource
 import com.kestrel.core.network.DisguisedHlsMediaInterceptor
@@ -139,6 +141,8 @@ object KestrelFastPlaybackHelper {
             srcLower.contains("x-amz-signature=")
         val requestHeaders = rawHeaders.filterKeys { k ->
             !k.equals("user-agent", ignoreCase = true) &&
+                !k.equals("connection", ignoreCase = true) &&
+                !k.equals("keep-alive", ignoreCase = true) &&
                 !(isSignedCloud && (k.equals("referer", ignoreCase = true) || k.equals("origin", ignoreCase = true)))
         }
 
@@ -151,7 +155,9 @@ object KestrelFastPlaybackHelper {
         val lower = source.url.lowercase()
         return when {
             source.format == StreamFormat.HLS ||
-                ".m3u8" in lower || "/hls/" in lower || "m3u8" in lower -> MimeTypes.APPLICATION_M3U8
+                ".m3u8" in lower || ".m3u" in lower || "/hls/" in lower || "m3u8" in lower ||
+                "master.txt" in lower || "playlist.txt" in lower ||
+                "format=hls" in lower || "type=hls" in lower || "mime=hls" in lower -> MimeTypes.APPLICATION_M3U8
             source.format == StreamFormat.DASH ||
                 ".mpd" in lower || "/dash/" in lower -> MimeTypes.APPLICATION_MPD
             ".mp4" in lower || ".m4v" in lower -> MimeTypes.VIDEO_MP4
@@ -200,6 +206,14 @@ object KestrelFastPlaybackHelper {
 
         return when (mimeType) {
             MimeTypes.APPLICATION_M3U8 -> HlsMediaSource.Factory(httpDs)
+                .setExtractorFactory(
+                    DefaultHlsExtractorFactory(
+                        DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
+                            DefaultTsPayloadReaderFactory.FLAG_IGNORE_H264_STREAM_ERROR or
+                            DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS,
+                        true
+                    )
+                )
                 .setAllowChunklessPreparation(false)
                 .setLoadErrorHandlingPolicy(errorPolicy)
                 .createMediaSource(mediaItem)

@@ -743,17 +743,21 @@ class CatalogRepositoryImpl @Inject constructor(
         supervisorScope {
             val externalIdsDeferred = if (needsIdResolution) {
                 val tmdbKey = findConfiguredTmdbKey(candidates)
+                val cleanMetaTitle = cleanSearchQueryTitle(target.title).ifBlank { target.title }
+                val inferredYear = target.year ?: extractYearFromTitle(target.title)
                 async {
-                    runCatching {
-                        cinemetaCatalogClient.resolveExternalIds(
-                            title = target.title,
-                            year = target.year,
-                            mediaType = target.mediaType,
-                            rawMediaUrl = target.rawMediaUrl,
-                            originDataUrl = target.originDataUrl,
-                            tmdbApiKey = tmdbKey
-                        )
-                    }.getOrDefault(ResolvedExternalIds())
+                    withTimeoutOrNull(EXTERNAL_ID_RESOLUTION_TIMEOUT_MS) {
+                        runCatching {
+                            cinemetaCatalogClient.resolveExternalIds(
+                                title = cleanMetaTitle,
+                                year = inferredYear,
+                                mediaType = target.mediaType,
+                                rawMediaUrl = target.rawMediaUrl,
+                                originDataUrl = target.originDataUrl,
+                                tmdbApiKey = tmdbKey
+                            )
+                        }.getOrDefault(ResolvedExternalIds())
+                    } ?: ResolvedExternalIds()
                 }
             } else {
                 null
@@ -1031,10 +1035,12 @@ class CatalogRepositoryImpl @Inject constructor(
             RepoType.HOME_SERVER -> {
                 val customQuery = target.queryOptions.customQuery.trim()
                 val query = customQuery.ifBlank {
-                    target.title
-                        .replace(Regex("\\(\\d{4}\\)"), " ")
-                        .replace(Regex("\\s+"), " ")
-                        .trim()
+                    cleanSearchQueryTitle(target.title)
+                }
+                val inferredYear = if (customQuery.isBlank()) {
+                    target.year ?: extractYearFromTitle(target.title)
+                } else {
+                    null
                 }
                 if (query.isBlank()) return Result.success(ResolvedLinks())
                 var searchResults = provider.search(query, 1).getOrElse { return Result.failure(it) }
@@ -1050,7 +1056,7 @@ class CatalogRepositoryImpl @Inject constructor(
                 val bestMatch = pickBestSummaryMatch(
                     results = searchResults,
                     title = query,
-                    year = if (customQuery.isBlank()) target.year else null,
+                    year = inferredYear,
                     mediaType = target.mediaType
                 ) ?: return Result.success(ResolvedLinks())
                 val loaded = loadDetails(provider.providerId, bestMatch.url).getOrElse {
@@ -1382,6 +1388,31 @@ class CatalogRepositoryImpl @Inject constructor(
         return m?.groupValues?.getOrNull(1)?.toIntOrNull()
     }
 
+    private fun cleanSearchQueryTitle(raw: String): String {
+        val beforePipe = raw.substringBefore('|')
+        val cleaned = beforePipe
+            .replace(Regex("""\(\s*(?:19|20)\d{2}\s*\)"""), " ")
+            .replace(Regex("""\[[^\]]*]"""), " ")
+            .replace(
+                Regex(
+                    """(?i)\b(hindi|english|bengali|bangla|tamil|telugu|malayalam|kannada|punjabi|korean|japanese|chinese|spanish|french|german|italian|dual\s*audio|multi\s*audio|subbed|dubbed|sub|dub|esubs?|msubs?|hdts|hdcam|camrip|cam|telesync|telecine|ts|tc|predvd|dvdscr|dvdrip|web[\s._-]?dl|web[\s._-]?rip|blu[\s._-]?ray|bdrip|brrip|hdrip|4k|uhd|fhd|hd|sd|2160p|1440p|1080p|720p|540p|480p|360p|hdr10\+?|sdr|dv|dolby\s*vision|atmos|hevc|x264|x265|h\.?264|h\.?265|av1|10bit|8bit|aac|eac3|ac3|ddp\s*\d?(?:\.\d)?|dd\s*\d?(?:\.\d)?|full\s*movie|uncut|unrated|extended|remastered|imax|proper|repack|org|nf|amzn|dsnp|hmax|hq)\b"""
+                ),
+                " "
+            )
+            .replace(Regex("""\b(?:19|20)\d{2}\s*$"""), " ")
+            .replace(Regex("""[\s\-–—:|/\\]+$"""), "")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        return cleaned.ifBlank {
+            raw.replace(Regex("""\(\d{4}\)"""), " ").replace(Regex("""\s+"""), " ").trim()
+        }
+    }
+
+    private fun extractYearFromTitle(raw: String): Int? =
+        Regex("""\((\d{4})\)|\b((?:19|20)\d{2})\b""").find(raw)?.let { m ->
+            (m.groupValues[1].ifBlank { m.groupValues[2] }).toIntOrNull()
+        }
+
     private fun normalizeTitle(raw: String): String = raw
         .lowercase(Locale.US)
         .replace(Regex("""\(\d{4}\)"""), "")
@@ -1656,8 +1687,9 @@ class CatalogRepositoryImpl @Inject constructor(
         private const val MAX_CONCURRENT_PROVIDERS = 10
         private const val MAX_CONCURRENT_CATALOG_PROVIDERS = 6
         private const val MAX_CONCURRENT_SERVER_SEARCH = 14
-        private const val MAX_CONCURRENT_JS_SERVER_SEARCH = 4
+        private const val MAX_CONCURRENT_JS_SERVER_SEARCH = 6
         private const val MAX_CONCURRENT_PLUGIN_LOADS = 6
+        private const val EXTERNAL_ID_RESOLUTION_TIMEOUT_MS = 12_000L
         private const val PROVIDER_CATALOG_TIMEOUT_MS = 32_000L
         private const val SINGLE_PROVIDER_CATALOG_TIMEOUT_MS = 42_000L
         private const val MAX_DETAILS_CACHE = 64

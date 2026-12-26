@@ -369,6 +369,14 @@ internal object NuvioPolyfill {
                     selfParams._entries.push([k, v]);
                   });
                 }
+              } else if (init && typeof init.forEach === 'function' && !Array.isArray(init)) {
+                init.forEach(function(v, k) { selfParams._entries.push([String(k), String(v)]); });
+              } else if (Array.isArray(init)) {
+                init.forEach(function(pair) {
+                  if (Array.isArray(pair) && pair.length >= 2) {
+                    selfParams._entries.push([String(pair[0]), String(pair[1])]);
+                  }
+                });
               } else if (init && typeof init === 'object') {
                 Object.keys(init).forEach(function(k) {
                   selfParams._entries.push([String(k), String(init[k])]);
@@ -1261,7 +1269,7 @@ internal object NuvioPolyfill {
             function resolveUrl(baseURL, u) {
               var raw = String(u || '');
               if (baseURL && !/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(raw)) {
-                return String(baseURL).replace(/\/+$/, '') + '/' + raw.replace(/^\/+/, '');
+                return global.absUrl ? global.absUrl(raw, String(baseURL)) : (String(baseURL).replace(/\/+$/, '') + '/' + raw.replace(/^\/+/, ''));
               }
               return raw;
             }

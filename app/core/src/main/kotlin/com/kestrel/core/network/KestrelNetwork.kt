@@ -628,6 +628,13 @@ object KestrelGlobalInterceptors {
     var cloudflareResetDelegate: (() -> Unit)? = null
 
     /**
+     * Thread-local flag set while [DisguisedHlsMediaInterceptor] probes alternate CDN headers
+     * so [CloudflareInterceptor] returns raw HTTP 403/401/400 responses immediately instead of
+     * stalling for 14-18s inside the WebView solver (unless `cf-mitigated: challenge` is sent).
+     */
+    val isMediaHeaderProbe: ThreadLocal<Boolean> = ThreadLocal.withInitial { false }
+
+    /**
      * Clears transient Cloudflare host cooldowns and negative DNS entries on explicit retry
      * or live provider switch so recovered hosts are tried immediately.
      */

@@ -1366,6 +1366,13 @@ class BuiltInPlaybackScrapers @Inject constructor(
     private fun probePlayableHeaders(url: String, referer: String?): Map<String, String>? =
         probePlayableWithMeta(url, referer)?.headers
 
+    private val fastProbeClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .connectTimeout(7, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+    }
+
     private fun probePlayableWithMeta(url: String, referer: String?): ProbeResult? {
         val candidates = buildList {
             if (!referer.isNullOrBlank()) {
@@ -1389,12 +1396,8 @@ class BuiltInPlaybackScrapers @Inject constructor(
                 .header("Range", "bytes=0-15")
                 .apply { hdrs.forEach { (k, v) -> header(k, v) } }
                 .build()
-            val fastClient = okHttpClient.newBuilder()
-                .connectTimeout(7, java.util.concurrent.TimeUnit.SECONDS)
-                .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
-                .build()
             val meta = runCatching {
-                fastClient.newCall(req).execute().use { resp ->
+                fastProbeClient.newCall(req).execute().use { resp ->
                     if (resp.code != 200 && resp.code != 206) return@use null
                     val ct = resp.header("Content-Type").orEmpty().lowercase(Locale.US)
                     if ("text/html" in ct || "application/json" in ct || "application/zip" in ct || "x-zip" in ct) {

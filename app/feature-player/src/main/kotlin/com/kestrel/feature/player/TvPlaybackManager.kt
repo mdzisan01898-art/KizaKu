@@ -28,11 +28,13 @@ import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.hls.DefaultHlsExtractorFactory
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
 import com.kestrel.core.designsystem.TvDisplayPerformanceController
 import com.kestrel.domain.model.AppCustomizeSettings
 import com.kestrel.domain.model.StreamSource
@@ -459,7 +461,16 @@ class TvPlaybackManager(
             ?.value
             ?.takeIf { it.isNotBlank() }
             ?: defaultUserAgent
-        val requestHeaders = rawHeaders.filterKeys { !it.equals("user-agent", ignoreCase = true) }
+        val srcLower = source.url.lowercase()
+        val isSignedCloud = srcLower.contains("r2.cloudflarestorage.com") ||
+            srcLower.contains("pixeldrain.") ||
+            srcLower.contains("x-amz-signature=")
+        val requestHeaders = rawHeaders.filterKeys { k ->
+            !k.equals("user-agent", ignoreCase = true) &&
+                !k.equals("connection", ignoreCase = true) &&
+                !k.equals("keep-alive", ignoreCase = true) &&
+                !(isSignedCloud && (k.equals("referer", ignoreCase = true) || k.equals("origin", ignoreCase = true)))
+        }
 
         dataSourceFactory.updateRequestConfig(userAgent, requestHeaders)
         serverManager.recordPlaybackStart(source)
@@ -477,6 +488,14 @@ class TvPlaybackManager(
         val isLocal = KestrelDecoderCompat.isLocalSource(source.url)
         if (mimeType == MimeTypes.APPLICATION_M3U8 && !isLocal) {
             val hlsSource = HlsMediaSource.Factory(dataSourceFactory)
+                .setExtractorFactory(
+                    DefaultHlsExtractorFactory(
+                        DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
+                            DefaultTsPayloadReaderFactory.FLAG_IGNORE_H264_STREAM_ERROR or
+                            DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS,
+                        true
+                    )
+                )
                 .setAllowChunklessPreparation(false)
                 .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(8))
                 .createMediaSource(builtItem)

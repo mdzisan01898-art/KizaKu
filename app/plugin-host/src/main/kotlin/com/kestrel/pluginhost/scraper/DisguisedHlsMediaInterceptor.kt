@@ -41,8 +41,8 @@ class DisguisedHlsMediaInterceptor : Interceptor {
     companion object {
         private const val TS_SYNC_BYTE: Byte = 0x47
         private const val TS_PACKET_SIZE = 188
-        private const val MAX_TS_PREAMBLE_SEARCH = 1024
-        private const val PEEK_BYTES = 2048L
+        private const val MAX_TS_PREAMBLE_SEARCH = 4096
+        private const val PEEK_BYTES = 8192L
 
         private val HLS_MIME = "application/vnd.apple.mpegurl; charset=utf-8".toMediaType()
         private val TS_MIME = "video/mp2t".toMediaType()
@@ -69,7 +69,13 @@ class DisguisedHlsMediaInterceptor : Interceptor {
             strategy = if (isSignedCloud) HeaderStrategy.UA_ONLY else (cachedStrategy ?: HeaderStrategy.ORIGINAL),
             stripRange = false
         )
-        var resp = chain.proceed(initialReq)
+        val prevProbe = com.kestrel.core.network.KestrelGlobalInterceptors.isMediaHeaderProbe.get() ?: false
+        com.kestrel.core.network.KestrelGlobalInterceptors.isMediaHeaderProbe.set(true)
+        var resp = try {
+            chain.proceed(initialReq)
+        } finally {
+            com.kestrel.core.network.KestrelGlobalInterceptors.isMediaHeaderProbe.set(prevProbe)
+        }
 
         // Retry 416 Range Not Satisfiable without Range header
         if (resp.code == 416 && !initialReq.header("Range").isNullOrBlank()) {
@@ -79,14 +85,18 @@ class DisguisedHlsMediaInterceptor : Interceptor {
                 strategy = cachedStrategy ?: HeaderStrategy.ORIGINAL,
                 stripRange = true
             )
-            resp = chain.proceed(noRangeReq)
+            val prev2 = com.kestrel.core.network.KestrelGlobalInterceptors.isMediaHeaderProbe.get() ?: false
+            com.kestrel.core.network.KestrelGlobalInterceptors.isMediaHeaderProbe.set(true)
+            resp = try {
+                chain.proceed(noRangeReq)
+            } finally {
+                com.kestrel.core.network.KestrelGlobalInterceptors.isMediaHeaderProbe.set(prev2)
+            }
         }
 
-        // Skip redundant header probing for HTML/JSON APIs or Cloudflare JS challenges
+        // Skip redundant header probing only for JSON APIs or explicit Cloudflare JS challenges
         val initialCt = resp.header("Content-Type").orEmpty().lowercase()
-        val isWafOrDocument = !resp.header("cf-mitigated").isNullOrBlank() ||
-            initialCt.contains("text/html") ||
-            initialCt.contains("application/xhtml") ||
+        val isWafOrDocument = resp.header("cf-mitigated").equals("challenge", ignoreCase = true) ||
             initialCt.contains("application/json")
 
         // Adaptive CDN header self-healing on 403 / 401 / 400
@@ -105,7 +115,13 @@ class DisguisedHlsMediaInterceptor : Interceptor {
                     strategy = strategy,
                     stripRange = false
                 )
-                val candidateResp = runCatching { chain.proceed(candidateReq) }.getOrNull() ?: continue
+                val prev3 = com.kestrel.core.network.KestrelGlobalInterceptors.isMediaHeaderProbe.get() ?: false
+                com.kestrel.core.network.KestrelGlobalInterceptors.isMediaHeaderProbe.set(true)
+                val candidateResp = try {
+                    runCatching { chain.proceed(candidateReq) }.getOrNull()
+                } finally {
+                    com.kestrel.core.network.KestrelGlobalInterceptors.isMediaHeaderProbe.set(prev3)
+                } ?: continue
                 if (candidateResp.isSuccessful) {
                     resp.close()
                     hostStrategyCache[host] = strategy

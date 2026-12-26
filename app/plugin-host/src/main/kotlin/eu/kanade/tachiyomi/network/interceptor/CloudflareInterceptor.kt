@@ -111,9 +111,12 @@ class CloudflareInterceptor(
             return response
         }
 
-        // Fast-skip direct static image/media files and byte-range streaming requests unless
-        // Cloudflare explicitly issued a challenge header.
-        if ((isStaticMediaUrl(urlString) || request.header("Range") != null) && !challengeInfo.explicitCfMitigated) {
+        // Fast-skip direct static image/media files, byte-range streaming requests, and internal
+        // DisguisedHlsMediaInterceptor header probes unless Cloudflare explicitly issued a challenge header.
+        val isMediaProbe = com.kestrel.core.network.KestrelGlobalInterceptors.isMediaHeaderProbe.get() == true
+        if ((isMediaProbe || isStaticMediaUrl(urlString) || request.header("Range") != null) &&
+            !challengeInfo.explicitCfMitigated
+        ) {
             return response
         }
 

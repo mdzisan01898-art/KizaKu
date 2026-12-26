@@ -427,14 +427,6 @@ class NuvioAdapter(
                         if (!obj.isNull(key)) obj.optString(key).trim().takeIf { it.isNotBlank() } else null
                     }
                     ?: continue
-                val streamUrl = if (rawStreamUrl.startsWith("//")) "https:$rawStreamUrl" else rawStreamUrl
-
-                if (!streamUrl.startsWith("http://", ignoreCase = true) &&
-                    !streamUrl.startsWith("https://", ignoreCase = true)
-                ) {
-                    continue
-                }
-
                 val mergedHeaders = LinkedHashMap<String, String>()
                 obj.optJSONObject("headers")?.toStringMap()?.let { mergedHeaders.putAll(it) }
                 val hints = obj.optJSONObject("behaviorHints")
@@ -463,6 +455,26 @@ class NuvioAdapter(
                             mergedHeaders["User-Agent"] = uv
                         }
                     }
+                }
+
+                val streamReferer = mergedHeaders.entries
+                    .firstOrNull { it.key.equals("referer", ignoreCase = true) }?.value
+                val streamUrl = when {
+                    rawStreamUrl.startsWith("http://", ignoreCase = true) ||
+                        rawStreamUrl.startsWith("https://", ignoreCase = true) -> rawStreamUrl
+                    rawStreamUrl.startsWith("//") -> "https:$rawStreamUrl"
+                    rawStreamUrl.startsWith("/") && !streamReferer.isNullOrBlank() &&
+                        streamReferer.startsWith("http", ignoreCase = true) ->
+                        runCatching { java.net.URI(streamReferer).resolve(rawStreamUrl).toString() }.getOrDefault(rawStreamUrl)
+                    Regex("""^[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+(?::\d+)?/\S+$""").matches(rawStreamUrl) ->
+                        "https://$rawStreamUrl"
+                    else -> rawStreamUrl
+                }
+
+                if (!streamUrl.startsWith("http://", ignoreCase = true) &&
+                    !streamUrl.startsWith("https://", ignoreCase = true)
+                ) {
+                    continue
                 }
 
                 val rawQuality = listOf("quality", "resolution", "label", "title", "name")
@@ -494,10 +506,14 @@ class NuvioAdapter(
                 val declaredType = listOf("type", "format")
                     .firstNotNullOfOrNull { k -> if (!obj.isNull(k)) obj.optString(k).lowercase() else null }
                     .orEmpty()
+                val isHlsFlag = obj.optBoolean("isHls", false) || obj.optBoolean("isM3U8", false) || obj.optBoolean("isM3u8", false)
                 val format = when {
-                    ".m3u8" in lowerUrl || "m3u8" in declaredType || declaredType == "hls" -> StreamFormat.HLS
-                    ".mpd" in lowerUrl || "mpd" in declaredType || declaredType == "dash" -> StreamFormat.DASH
-                    ".mp4" in lowerUrl || ".mkv" in lowerUrl || ".webm" in lowerUrl || declaredType == "mp4" -> StreamFormat.MP4
+                    isHlsFlag || ".m3u8" in lowerUrl || "/hls/" in lowerUrl || "m3u8" in lowerUrl ||
+                        "master.txt" in lowerUrl || "m3u8" in declaredType || "hls" in declaredType ||
+                        "mpegurl" in declaredType -> StreamFormat.HLS
+                    ".mpd" in lowerUrl || "mpd" in declaredType || "dash" in declaredType -> StreamFormat.DASH
+                    ".mp4" in lowerUrl || ".mkv" in lowerUrl || ".webm" in lowerUrl ||
+                        declaredType == "mp4" || declaredType == "mkv" -> StreamFormat.MP4
                     else -> StreamFormat.OTHER
                 }
 

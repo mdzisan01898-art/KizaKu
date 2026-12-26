@@ -419,6 +419,7 @@ class NuvioJsEngine @Inject constructor(
     ): JSONObject {
         val resultDeferred = CompletableDeferred<String>()
         val capturedJson = AtomicReference<String?>(null)
+        val lastSiteBaseUrl = AtomicReference<String?>(null)
         val domRegistry = DomRegistry()
 
         val savedSettings = settingsStore.getValues(pluginId)
@@ -469,7 +470,7 @@ class NuvioJsEngine @Inject constructor(
                                 "__nuvioFetchAsync",
                                 object : AsyncFunctionBinding<String> {
                                     override suspend fun invoke(args: Array<Any?>): String =
-                                        performFetch(args.firstOrNull() as? String ?: "{}", savedSettings)
+                                        performFetch(args.firstOrNull() as? String ?: "{}", savedSettings, lastSiteBaseUrl)
                                 }
                             )
 
@@ -477,7 +478,7 @@ class NuvioJsEngine @Inject constructor(
                                 "__nuvioWebViewFetchAsync",
                                 object : AsyncFunctionBinding<String> {
                                     override suspend fun invoke(args: Array<Any?>): String =
-                                        performWebViewFetch(args.firstOrNull() as? String ?: "{}")
+                                        performWebViewFetch(args.firstOrNull() as? String ?: "{}", lastSiteBaseUrl)
                                 }
                             )
 
@@ -714,7 +715,12 @@ class NuvioJsEngine @Inject constructor(
                     JSONObject().put("value", Base64.encodeToString(bytes, Base64.NO_WRAP)).toString()
                 }
                 "atob" -> {
-                    val b64 = req.optString("value").trim()
+                    val normalized = req.optString("value").trim()
+                        .replace('-', '+')
+                        .replace('_', '/')
+                        .replace(Regex("\\s+"), "")
+                    val padLen = (4 - (normalized.length % 4)) % 4
+                    val b64 = if (padLen > 0 && padLen < 4) normalized + "=".repeat(padLen) else normalized
                     val decoded = runCatching {
                         String(Base64.decode(b64, Base64.DEFAULT), Charsets.ISO_8859_1)
                     }.getOrDefault("")
@@ -1088,6 +1094,37 @@ class NuvioJsEngine @Inject constructor(
             return JSONObject().put("docId", docId).toString()
         }
 
+        private fun normalizeCheerioSelector(raw: String): String {
+            // Jsoup's :contains(...) / :containsOwn(...) treats surrounding quotes literally,
+            // breaking Nuvio/Cheerio scrapers like 4KHDHub (`:contains("Series")`, `a:contains("HubCloud")`).
+            return raw.replace(QUOTED_CONTAINS_REGEX) { m ->
+                ":${m.groupValues[1]}(${m.groupValues[3]})"
+            }
+        }
+
+        private fun selectWithJqueryPseudos(root: Element, rawSelector: String): Elements {
+            val normalized = normalizeCheerioSelector(rawSelector.trim())
+            if (normalized.isEmpty()) return Elements()
+            val eqMatch = JQUERY_EQ_TAIL_REGEX.matchEntire(normalized)
+            if (eqMatch != null) {
+                val baseSel = eqMatch.groupValues[1].trim()
+                val idx = eqMatch.groupValues[2].toIntOrNull() ?: return Elements()
+                val base = if (baseSel.isEmpty()) Elements(root) else runCatching { root.select(baseSel) }.getOrElse { Elements() }
+                val resolvedIdx = if (idx < 0) base.size + idx else idx
+                return if (resolvedIdx in base.indices) Elements(base[resolvedIdx]) else Elements()
+            }
+            val firstLastMatch = JQUERY_FIRST_LAST_TAIL_REGEX.matchEntire(normalized)
+            if (firstLastMatch != null) {
+                val baseSel = firstLastMatch.groupValues[1].trim()
+                val kind = firstLastMatch.groupValues[2].lowercase()
+                val base = if (baseSel.isEmpty()) Elements(root) else runCatching { root.select(baseSel) }.getOrElse { Elements() }
+                if (base.isEmpty()) return Elements()
+                val picked = if (kind == "first") base.first() else base.last()
+                return if (picked != null) Elements(picked) else Elements()
+            }
+            return runCatching { root.select(normalized) }.getOrElse { Elements() }
+        }
+
         fun select(
             docId: Int,
             selector: String,
@@ -1100,7 +1137,7 @@ class NuvioJsEngine @Inject constructor(
                 val seen = IdentityHashMap<Element, Boolean>()
                 for (i in 0 until contextNodeIds.length()) {
                     val el = nodesById[contextNodeIds.optInt(i)] ?: continue
-                    val matched = runCatching { el.select(selector) }.getOrNull() ?: continue
+                    val matched = selectWithJqueryPseudos(el, selector)
                     for (m in matched) {
                         if (seen.put(m, true) == null) {
                             combined.add(m)
@@ -1116,7 +1153,7 @@ class NuvioJsEngine @Inject constructor(
             } else {
                 return "[]"
             }
-            val matched = runCatching { doc.select(selector) }.getOrElse { Elements() }
+            val matched = selectWithJqueryPseudos(doc, selector)
             return serializeElements(matched)
         }
 
@@ -1134,8 +1171,8 @@ class NuvioJsEngine @Inject constructor(
             if (nodeIds == null || nodeIds.length() == 0) return "[]"
             val out = Elements()
             val seen = IdentityHashMap<Element, Boolean>()
-            val selFilter = selector?.trim()?.takeIf { it.isNotEmpty() }
-            val extraFilter = filterSelector?.trim()?.takeIf { it.isNotEmpty() }
+            val selFilter = selector?.trim()?.takeIf { it.isNotEmpty() }?.let(::normalizeCheerioSelector)
+            val extraFilter = filterSelector?.trim()?.takeIf { it.isNotEmpty() }?.let(::normalizeCheerioSelector)
 
             fun addCandidate(el: Element?, explicitFilter: String? = selFilter) {
                 if (el == null || out.size >= MAX_SERIALIZED_NODES) return
@@ -1189,7 +1226,7 @@ class NuvioJsEngine @Inject constructor(
         ): String {
             if (nodeIds == null || nodeIds.length() == 0) return "[]"
             val out = Elements()
-            val cleanSel = selector.trim()
+            val cleanSel = normalizeCheerioSelector(selector.trim())
             for (i in 0 until nodeIds.length()) {
                 val el = nodesById[nodeIds.optInt(i)] ?: continue
                 val matches = if (cleanSel.isEmpty()) true else runCatching { el.`is`(cleanSel) }.getOrDefault(false)
@@ -1202,7 +1239,7 @@ class NuvioJsEngine @Inject constructor(
         }
 
         fun matchesIs(nodeIds: JSONArray?, selector: String): String {
-            val cleanSel = selector.trim()
+            val cleanSel = normalizeCheerioSelector(selector.trim())
             if (nodeIds == null || cleanSel.isEmpty()) {
                 return JSONObject().put("match", false).toString()
             }
@@ -1313,13 +1350,73 @@ class NuvioJsEngine @Inject constructor(
         }
     }
 
+    private fun resolveScriptUrl(
+        rawUrl: String,
+        refererHeader: String?,
+        lastSiteBaseUrl: AtomicReference<String?>
+    ): String {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return trimmed
+        if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
+            return trimmed
+        }
+        if (trimmed.startsWith("//")) {
+            return "https:$trimmed"
+        }
+        // Leave explicit non-HTTP schemes untouched so callers see an error
+        if (EXPLICIT_SCHEME_REGEX.containsMatchIn(trimmed)) {
+            return trimmed
+        }
+        val baseCandidate = refererHeader?.takeIf {
+            it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+        } ?: lastSiteBaseUrl.get()
+        if (!baseCandidate.isNullOrBlank()) {
+            val resolved = runCatching { java.net.URI(baseCandidate).resolve(trimmed).toString() }.getOrNull()
+            if (!resolved.isNullOrBlank() &&
+                (resolved.startsWith("http://", ignoreCase = true) || resolved.startsWith("https://", ignoreCase = true))
+            ) {
+                return resolved
+            }
+        }
+        if (BARE_DOMAIN_URL_REGEX.matches(trimmed)) {
+            return "https://$trimmed"
+        }
+        return trimmed
+    }
+
+    private fun recordSiteBaseUrlIfEligible(
+        finalUrl: String,
+        lastSiteBaseUrl: AtomicReference<String?>
+    ) {
+        if (!finalUrl.startsWith("http://", ignoreCase = true) &&
+            !finalUrl.startsWith("https://", ignoreCase = true)
+        ) return
+        val host = runCatching { java.net.URI(finalUrl).host?.lowercase() }.getOrNull() ?: return
+        if (host in METADATA_API_HOSTS) return
+        lastSiteBaseUrl.set(finalUrl)
+    }
+
     private suspend fun performFetch(
         reqJson: String,
-        savedSettings: Map<String, String>
+        savedSettings: Map<String, String>,
+        lastSiteBaseUrl: AtomicReference<String?>
     ): String = withContext(Dispatchers.IO) {
         try {
             val payload = JSONObject(reqJson)
-            var url = payload.optString("url").trim()
+            val headersObj = payload.optJSONObject("headers")
+            val refererHeader = headersObj?.let { h ->
+                var found: String? = null
+                val ks = h.keys()
+                while (ks.hasNext()) {
+                    val k = ks.next()
+                    if (k.equals("referer", ignoreCase = true) && !h.isNull(k)) {
+                        found = h.optString(k).trim().takeIf { it.isNotBlank() }
+                        break
+                    }
+                }
+                found
+            }
+            var url = resolveScriptUrl(payload.optString("url"), refererHeader, lastSiteBaseUrl)
             if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
                 return@withContext JSONObject().put("error", "Unsupported URL scheme: $url").toString()
             }
@@ -1340,7 +1437,6 @@ class NuvioJsEngine @Inject constructor(
             val solvedUa = KestrelCookieJar.getUserAgentForHost(url)
             var hasUa = false
             var contentType: String? = null
-            val headersObj = payload.optJSONObject("headers")
             if (headersObj != null) {
                 val keys = headersObj.keys()
                 while (keys.hasNext()) {
@@ -1415,11 +1511,13 @@ class NuvioJsEngine @Inject constructor(
                     }
                 }
                 val bodyText = readBoundedBody(resp.body, resp.header("Content-Encoding"))
+                val finalUrl = resp.request.url.toString()
+                recordSiteBaseUrlIfEligible(finalUrl, lastSiteBaseUrl)
                 JSONObject()
                     .put("status", resp.code)
                     .put("ok", resp.isSuccessful)
                     .put("statusText", resp.message)
-                    .put("url", resp.request.url.toString())
+                    .put("url", finalUrl)
                     .put("redirected", resp.priorResponse != null)
                     .put("headers", respHeaders)
                     .put("setCookies", setCookieArr)
@@ -1502,29 +1600,37 @@ class NuvioJsEngine @Inject constructor(
         return out.toByteArray()
     }
 
-    private suspend fun performWebViewFetch(reqJson: String): String {
+    private suspend fun performWebViewFetch(
+        reqJson: String,
+        lastSiteBaseUrl: AtomicReference<String?>
+    ): String {
         return try {
             val payload = JSONObject(reqJson)
-            val url = payload.optString("url").trim()
-            if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
-                return JSONObject().put("error", "Unsupported URL scheme: $url").toString()
-            }
             val headersMap = LinkedHashMap<String, String>()
             val headersObj = payload.optJSONObject("headers")
+            var refererHeader: String? = null
             if (headersObj != null) {
                 val keys = headersObj.keys()
                 while (keys.hasNext()) {
                     val k = keys.next()
                     if (!headersObj.isNull(k)) {
                         val v = headersObj.optString(k)
-                        if (v.isNotBlank()) headersMap[k] = v
+                        if (v.isNotBlank()) {
+                            headersMap[k] = v
+                            if (k.equals("referer", ignoreCase = true)) refererHeader = v
+                        }
                     }
                 }
+            }
+            val url = resolveScriptUrl(payload.optString("url"), refererHeader, lastSiteBaseUrl)
+            if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
+                return JSONObject().put("error", "Unsupported URL scheme: $url").toString()
             }
             val requestedTimeout = payload.optLong("timeoutMs", payload.optLong("timeout", 18_000L))
             val timeoutMs = if (requestedTimeout > 0L) requestedTimeout.coerceIn(5_000L, 35_000L) else 18_000L
             val rendered = Http.renderPageForWaf(url = url, headers = headersMap, timeoutMs = timeoutMs)
             val finalUrl = rendered.finalUrl.ifBlank { url }
+            recordSiteBaseUrlIfEligible(finalUrl, lastSiteBaseUrl)
             val respHeaders = JSONObject()
             KestrelCookieJar.syncFromWebView(finalUrl, rendered.userAgent, rendered.cookies)
             if (finalUrl != url) {
@@ -1606,5 +1712,20 @@ class NuvioJsEngine @Inject constructor(
         private val IMPORT_STAR_REGEX = Regex("(?m)^\\s*import\\s+\\*\\s+as\\s+(\\w+)\\s+from\\s+['\"]([^'\"]+)['\"];?\\s*$")
         private val IMPORT_NAMED_REGEX = Regex("(?m)^\\s*import\\s+\\{([^}]+)\\}\\s+from\\s+['\"]([^'\"]+)['\"];?\\s*$")
         private val IMPORT_DEFAULT_REGEX = Regex("(?m)^\\s*import\\s+(\\w+)\\s+from\\s+['\"]([^'\"]+)['\"];?\\s*$")
+        private val QUOTED_CONTAINS_REGEX = Regex(""":(contains(?:Own)?)\(\s*(["'])(.*?)\2\s*\)""")
+        private val JQUERY_EQ_TAIL_REGEX = Regex("""^(.*?):eq\(\s*(-?\d+)\s*\)$""")
+        private val JQUERY_FIRST_LAST_TAIL_REGEX = Regex("""^(.*?):(first|last)$""", RegexOption.IGNORE_CASE)
+        private val EXPLICIT_SCHEME_REGEX = Regex("""^[a-zA-Z][a-zA-Z0-9+.-]*:""")
+        private val BARE_DOMAIN_URL_REGEX = Regex("""^[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+(?::\d+)?(?:/\S*)?$""")
+        private val METADATA_API_HOSTS = setOf(
+            "api.themoviedb.org",
+            "raw.githubusercontent.com",
+            "cdn.jsdelivr.net",
+            "v3-cinemeta.strem.io",
+            "api.jikan.moe",
+            "graphql.anilist.co",
+            "arm.haglund.dev",
+            "query.wikidata.org"
+        )
     }
 }

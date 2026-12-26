@@ -44,8 +44,9 @@ object DisguisedHlsMediaInterceptor : Interceptor {
 
     private const val TS_SYNC_BYTE: Byte = 0x47
     private const val TS_PACKET_SIZE = 188
-    private const val MAX_PREFIX_SCAN = 1024
-    private const val PEEK_BYTES = 2048L
+    private const val MAX_PREFIX_SCAN = 4096
+    private const val PEEK_BYTES = 8192L
+    private const val MAX_PLAYLIST_DEDUPE_BYTES = 512L * 1024L
 
     private val HLS_MIME = "application/vnd.apple.mpegurl; charset=utf-8".toMediaType()
     private val TS_MIME = "video/mp2t".toMediaType()
@@ -57,7 +58,7 @@ object DisguisedHlsMediaInterceptor : Interceptor {
         RegexOption.IGNORE_CASE
     )
     private val MEDIA_PATH_HINT = Regex(
-        """(\.(m3u8|mpd|ts|m4s|mp4|m4v|mkv|webm|aac|mp3)(\?|$|#)|/(hls|dash|playlist|master|stream|video|chunk|seg|segment|proxy)/)""",
+        """(\.(m3u8|m3u|mpd|ts|m4s|mp4|m4v|mkv|webm|aac|mp3)(\?|$|#)|/(hls|dash|playlist|master|manifest|stream|video|chunk|seg|segment|proxy)/|master\.txt|playlist\.txt)""",
         RegexOption.IGNORE_CASE
     )
 
@@ -98,30 +99,47 @@ object DisguisedHlsMediaInterceptor : Interceptor {
             cachedStrategy != null -> cachedStrategy
             else -> HeaderStrategy.ORIGINAL
         }
-        val initialReq = if (canProbeHeaders && (startStrategy != HeaderStrategy.ORIGINAL || KestrelCookieJar.getUserAgentForHost(urlStr) != null)) {
+        val needsCustomSanitize = originalReq.header("Connection") != null ||
+            originalReq.header("Keep-Alive") != null ||
+            originalReq.header("Accept-Encoding")?.let { !it.equals("identity", ignoreCase = true) } == true
+        val initialReq = if (canProbeHeaders && (
+                startStrategy != HeaderStrategy.ORIGINAL ||
+                    needsCustomSanitize ||
+                    shouldApplySolvedUa(originalReq, urlStr)
+                )
+        ) {
             applyStrategy(originalReq, startStrategy, stripRange = false)
         } else {
             originalReq
         }
 
-        var response = chain.proceed(initialReq)
+        var response = proceedWithProbeFlag(chain, initialReq, markProbe = canProbeHeaders)
 
         // Retry 416 Range Not Satisfiable without Range header
         if (response.code == 416 && isGet && !initialReq.header("Range").isNullOrBlank() && !chain.call().isCanceled()) {
             response.close()
             val noRangeReq = applyStrategy(originalReq, startStrategy, stripRange = true)
-            response = chain.proceed(noRangeReq)
+            response = proceedWithProbeFlag(chain, noRangeReq, markProbe = canProbeHeaders)
         }
 
-        // Skip redundant header probing for HTML/JSON APIs or explicit Cloudflare JS challenges
+        // Skip redundant header probing only for JSON APIs or explicit Cloudflare JS challenges.
+        // Do NOT skip `text/html` on 403/401/400 because Nginx/Cloudflare CDN hotlink rejections
+        // ("403 Forbidden" / "Access Denied") almost always use `Content-Type: text/html`.
         val initialCt = response.header("Content-Type").orEmpty().lowercase()
-        val isWafOrDocument = !response.header("cf-mitigated").isNullOrBlank() ||
-            initialCt.contains("text/html") ||
-            initialCt.contains("application/xhtml") ||
-            initialCt.contains("application/json")
+        val isExplicitCfChallenge = response.header("cf-mitigated").equals("challenge", ignoreCase = true)
+        val isJsonApi = initialCt.contains("application/json")
+        val isHtmlTurnstileChallenge = (initialCt.contains("text/html") || initialCt.contains("application/xhtml")) &&
+            runCatching {
+                val peek = response.peekBody(8192L).string()
+                KestrelCookieJar.isCloudflareOrWafHtml(peek) &&
+                    ("cf-turnstile" in peek.lowercase() || "challenge-platform" in peek.lowercase() ||
+                        "__cf_chl_opt" in peek.lowercase() || "just a moment" in peek.lowercase())
+            }.getOrDefault(false)
 
         // Adaptive CDN header self-healing on 403 / 401 / 400 (Gotaku, MegaCloud, HydraX, etc.)
-        if (canProbeHeaders && response.code in listOf(403, 401, 400) && !isWafOrDocument) {
+        if (canProbeHeaders && response.code in listOf(403, 401, 400) &&
+            !isExplicitCfChallenge && !isJsonApi && !isHtmlTurnstileChallenge
+        ) {
             val fallbacks = listOf(
                 HeaderStrategy.NO_ORIGIN,
                 HeaderStrategy.REFERER_ONLY,
@@ -133,7 +151,9 @@ object DisguisedHlsMediaInterceptor : Interceptor {
             for (strategy in fallbacks) {
                 if (chain.call().isCanceled()) break
                 val candidateReq = applyStrategy(originalReq, strategy, stripRange = false)
-                val candidateResp = runCatching { chain.proceed(candidateReq) }.getOrNull() ?: continue
+                val candidateResp = runCatching {
+                    proceedWithProbeFlag(chain, candidateReq, markProbe = true)
+                }.getOrNull() ?: continue
                 if (candidateResp.isSuccessful) {
                     response.close()
                     hostStrategyCache[hostLower] = strategy
@@ -150,15 +170,10 @@ object DisguisedHlsMediaInterceptor : Interceptor {
         if (body.contentLength() == 0L) return response
 
         val rawContentType = response.header("Content-Type").orEmpty().lowercase()
-        // Zero-overhead fast path for direct video CDNs & signed cloud URLs (Cloudflare R2, PixelDrain, etc.)
-        // Never peek/wrap their streams with ForwardingSource — avoids stalling seeks & high-bitrate 4K/60fps.
-        if (rawContentType.startsWith("video/") ||
-            rawContentType.startsWith("audio/") ||
-            rawContentType.contains("mpegurl") ||
+        // Zero-overhead fast path for signed cloud URLs & non-TS direct video/audio/subtitle responses.
+        if (rawContentType.startsWith("audio/") ||
             rawContentType.contains("dash+xml") ||
             rawContentType.contains("application/json") ||
-            rawContentType.contains("text/html") ||
-            rawContentType.contains("application/xhtml") ||
             rawContentType.contains("text/vtt") ||
             rawContentType.contains("application/x-subrip") ||
             hostLower.contains("r2.cloudflarestorage.com") ||
@@ -169,13 +184,23 @@ object DisguisedHlsMediaInterceptor : Interceptor {
             return response
         }
 
+        val isMpegUrlDeclared = rawContentType.contains("mpegurl")
+        val isVideoMp2tDeclared = rawContentType.contains("mp2t")
+        if (rawContentType.startsWith("video/") && !isVideoMp2tDeclared) {
+            return response
+        }
+
+        val isHtmlDeclared = rawContentType.contains("text/html") || rawContentType.contains("application/xhtml")
         val mightBeDisguisedMedia =
+            isMpegUrlDeclared ||
+            isVideoMp2tDeclared ||
             rawContentType.isBlank() ||
             rawContentType.startsWith("image/") ||
             rawContentType.startsWith("text/") ||
             rawContentType.contains("octet-stream") ||
             rawContentType.contains("javascript") ||
-            DISGUISED_EXT_HINT.containsMatchIn(urlStr)
+            DISGUISED_EXT_HINT.containsMatchIn(urlStr) ||
+            (isHtmlDeclared && canProbeHeaders)
 
         if (!mightBeDisguisedMedia) return response
 
@@ -186,15 +211,40 @@ object DisguisedHlsMediaInterceptor : Interceptor {
             val available = minOf(buffered.size, PEEK_BYTES).toInt()
             if (available < 8) return response
 
+            // Ultra-fast skip for genuine MPEG-TS segments (first byte already 0x47 sync byte)
+            if (isVideoMp2tDeclared && buffered.size > 0L && buffered[0] == TS_SYNC_BYTE) {
+                return response
+            }
+
             val sample = buffered.clone().readByteArray(available.toLong())
 
-            // Case 1: Disguised HLS playlist (#EXTM3U)
+            // Never misclassify genuine HTML documents unless they actually carry an HLS playlist
+            if (isHtmlDeclared && looksLikeHtmlDocument(sample)) {
+                return response
+            }
+
+            // Case 1: Disguised, BOM-prefixed, or double-#EXTM3U HLS playlist
             val extM3uOffset = findExtM3uOffset(sample)
             if (extM3uOffset >= 0) {
                 if (extM3uOffset > 0) {
                     source.skip(extM3uOffset.toLong())
                 }
                 val origLen = body.contentLength()
+                // Clean adjacent duplicate `#EXTM3U` headers (seen on Ravok/proxy anime mirrors) on small playlists only
+                if (hasDuplicateExtM3uHeader(sample, extM3uOffset)) {
+                    val exceedsMax = source.request(MAX_PLAYLIST_DEDUPE_BYTES + 1L)
+                    if (!exceedsMax && source.buffer.size <= MAX_PLAYLIST_DEDUPE_BYTES) {
+                        val rawPlaylist = source.readUtf8()
+                        val cleaned = collapseDuplicateExtM3u(rawPlaylist)
+                        val bytes = cleaned.toByteArray(Charsets.UTF_8)
+                        return response.newBuilder()
+                            .removeHeader("Content-Encoding")
+                            .header("Content-Type", "application/vnd.apple.mpegurl; charset=utf-8")
+                            .header("Content-Length", bytes.size.toString())
+                            .body(Buffer().write(bytes).asResponseBody(HLS_MIME, bytes.size.toLong()))
+                            .build()
+                    }
+                }
                 val adjustedLen = if (origLen > extM3uOffset) origLen - extM3uOffset else -1L
                 val builder = response.newBuilder()
                     .removeHeader("Content-Encoding")
@@ -207,6 +257,10 @@ object DisguisedHlsMediaInterceptor : Interceptor {
                 return builder
                     .body(PassThroughSource(source).buffer().asResponseBody(HLS_MIME, adjustedLen))
                     .build()
+            }
+
+            if (isMpegUrlDeclared || isHtmlDeclared) {
+                return response
             }
 
             // Case 2: Disguised or octet-stream MP4 container (ISO BMFF 'ftyp' box at bytes 4..7)
@@ -252,6 +306,30 @@ object DisguisedHlsMediaInterceptor : Interceptor {
         }
     }
 
+    private fun proceedWithProbeFlag(
+        chain: Interceptor.Chain,
+        request: Request,
+        markProbe: Boolean
+    ): Response {
+        if (!markProbe) return chain.proceed(request)
+        val prev = KestrelGlobalInterceptors.isMediaHeaderProbe.get() ?: false
+        KestrelGlobalInterceptors.isMediaHeaderProbe.set(true)
+        return try {
+            chain.proceed(request)
+        } finally {
+            KestrelGlobalInterceptors.isMediaHeaderProbe.set(prev)
+        }
+    }
+
+    private fun shouldApplySolvedUa(req: Request, urlStr: String): Boolean {
+        val solvedUa = KestrelCookieJar.getUserAgentForHost(urlStr) ?: return false
+        val explicitUa = req.header("User-Agent")?.trim().orEmpty()
+        if (explicitUa.isBlank()) return true
+        // Preserve explicit non-browser custom app UAs (e.g. "MovieBlast", "okhttp/...")
+        if (!explicitUa.contains("Mozilla/", ignoreCase = true)) return false
+        return explicitUa != solvedUa
+    }
+
     private fun applyStrategy(
         baseReq: Request,
         strategy: HeaderStrategy,
@@ -259,13 +337,22 @@ object DisguisedHlsMediaInterceptor : Interceptor {
     ): Request {
         val builder = baseReq.newBuilder()
         val urlStr = baseReq.url.toString()
-        val solvedUa = KestrelCookieJar.getUserAgentForHost(urlStr)
-        val existingUa = solvedUa
-            ?: baseReq.header("User-Agent")?.takeIf { it.isNotBlank() }
+        val explicitUa = baseReq.header("User-Agent")?.trim()?.takeIf { it.isNotBlank() }
+        val isCustomAppUa = explicitUa != null && !explicitUa.contains("Mozilla/", ignoreCase = true)
+        val solvedUa = if (isCustomAppUa) null else KestrelCookieJar.getUserAgentForHost(urlStr)
+        val effectiveUa = solvedUa
+            ?: explicitUa
             ?: KestrelCookieJar.getEffectiveUserAgent(urlStr)
         val existingRef = baseReq.header("Referer")?.takeIf { it.isNotBlank() }
 
-        builder.header("User-Agent", existingUa)
+        // Strip hop-by-hop / stale encoding headers that break HTTP/2 or trigger gzip confusion
+        builder.removeHeader("Connection")
+        builder.removeHeader("Keep-Alive")
+        baseReq.header("Accept-Encoding")?.let { enc ->
+            if (!enc.equals("identity", ignoreCase = true)) builder.removeHeader("Accept-Encoding")
+        }
+
+        builder.header("User-Agent", effectiveUa)
         if (baseReq.header("Accept").isNullOrBlank()) {
             builder.header("Accept", "*/*")
         }
@@ -299,6 +386,25 @@ object DisguisedHlsMediaInterceptor : Interceptor {
             }
         }
         return builder.build()
+    }
+
+    private fun looksLikeHtmlDocument(bytes: ByteArray): Boolean {
+        val head = String(bytes, 0, minOf(bytes.size, 256), Charsets.UTF_8).trimStart().lowercase()
+        return head.startsWith("<!doctype html") ||
+            head.startsWith("<html") ||
+            head.startsWith("<head") ||
+            head.startsWith("<body") ||
+            head.startsWith("<script")
+    }
+
+    private fun hasDuplicateExtM3uHeader(bytes: ByteArray, firstOffset: Int): Boolean {
+        val sub = String(bytes, firstOffset, minOf(bytes.size - firstOffset, 128), Charsets.UTF_8)
+        return Regex("""^#EXTM3U(?:\s+#EXTM3U)+""").containsMatchIn(sub)
+    }
+
+    private fun collapseDuplicateExtM3u(playlist: String): String {
+        val trimmed = playlist.trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+        return trimmed.replace(Regex("""^#EXTM3U(?:\s*[\r\n]+\s*#EXTM3U)+"""), "#EXTM3U")
     }
 
     private fun findExtM3uOffset(bytes: ByteArray): Int {

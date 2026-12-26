@@ -80,6 +80,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kestrel.core.designsystem.WithoutPlatformOverscroll
 import com.kestrel.domain.model.Episode
 import com.kestrel.domain.model.ProviderServerProgress
 import com.kestrel.domain.model.ServerQueryOptions
@@ -233,6 +234,13 @@ internal fun ServerSelectionSheet(
         }
     }
 
+    // Reset cleanly to top only when user switches the provider filter
+    LaunchedEffect(selectedProviderId) {
+        if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+            listState.scrollToItem(0)
+        }
+    }
+
     // Auto-dismiss transient copy/status notices after 4 seconds
     LaunchedEffect(toastMessage) {
         if (!toastMessage.isNullOrBlank() && toastMessage.startsWith("Copied")) {
@@ -296,15 +304,21 @@ internal fun ServerSelectionSheet(
         }
 
         // Scrollable Sheet Content (Provider Dropdown, Smart Search, Search Settings, Releases)
-        LazyColumn(
-            state = listState,
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .nestedScroll(consumeSheetScroll),
-            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            WithoutPlatformOverscroll {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .fillMaxHeight()
+                        .nestedScroll(consumeSheetScroll),
+                    contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
             // 1. PROVIDER Dropdown Selector
             item(key = "provider_selector", contentType = "control") {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -539,8 +553,8 @@ internal fun ServerSelectionSheet(
                 }
             }
 
-            // 3. Direct Search Query Input (shown immediately when smart search is off/unsupported, matching Screenshots 1 & 2)
-            if (!canUseSmartSearch || !queryOptions.smartSearch) {
+            // 3. Direct Search Query Input (stabilized so mid-fetch provider updates don't shift scroll)
+            if (!queryOptions.smartSearch || (!isResolving && !canUseSmartSearch)) {
                 item(key = "direct_search_query") {
                     SearchQueryInputBox(
                         label = "Search query",
@@ -775,6 +789,7 @@ internal fun ServerSelectionSheet(
                         }
                     }
 
+                    // Keep a constant 2.5dp slot so showing/hiding progress never jumps list height
                     if (isResolving) {
                         LinearProgressIndicator(
                             progress = {
@@ -788,6 +803,8 @@ internal fun ServerSelectionSheet(
                             color = IndigoAccent,
                             trackColor = BorderSubtle
                         )
+                    } else {
+                        Spacer(modifier = Modifier.fillMaxWidth().height(2.5.dp))
                     }
                 }
             }
@@ -871,6 +888,8 @@ internal fun ServerSelectionSheet(
                             { onDownloadSource(source) }
                         } else null
                     )
+                }
+            }
                 }
             }
         }

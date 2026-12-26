@@ -610,17 +610,42 @@ class CinemetaCatalogClient @Inject constructor(
             if (!cached.tmdbId.isNullOrBlank() && !cached.imdbId.isNullOrBlank()) return cached
         }
 
-        // 1. If we don't have an IMDb ID yet, search Cinemeta & IMDb suggestion API
-        if (imdbId == null && cleanTitle.isNotBlank()) {
-            val cmMatch = findBestCinemetaMatch(cleanTitle, year, isMovie)
-            if (cmMatch != null) {
-                imdbId = cmMatch.id.takeIf { it.startsWith("tt", ignoreCase = true) }
-                if (tmdbId == null) {
-                    tmdbId = cmMatch.moviedbId?.takeIf { it.all(Char::isDigit) }
+        // 1. Run fast TMDB API + Cinemeta lookups in parallel so Nuvio & Stremio providers start promptly
+        if ((imdbId == null || tmdbId == null) && cleanTitle.isNotBlank()) {
+            coroutineScope {
+                val tmdbDeferred = if (tmdbId == null && !effectiveTmdbKey.isNullOrBlank()) {
+                    async {
+                        kotlinx.coroutines.withTimeoutOrNull(6_000L) {
+                            runCatching { searchTmdbApiByTitle(cleanTitle, year, isMovie, effectiveTmdbKey) }.getOrNull()
+                        }
+                    }
+                } else null
+                val cmDeferred = if (imdbId == null) {
+                    async {
+                        kotlinx.coroutines.withTimeoutOrNull(6_000L) {
+                            runCatching { findBestCinemetaMatch(cleanTitle, year, isMovie) }.getOrNull()
+                        }
+                    }
+                } else null
+
+                val cmMatch = cmDeferred?.await()
+                val fastTmdb = tmdbDeferred?.await()
+                if (tmdbId == null && !fastTmdb.isNullOrBlank()) {
+                    tmdbId = fastTmdb
+                }
+                if (cmMatch != null) {
+                    if (imdbId == null) {
+                        imdbId = cmMatch.id.takeIf { it.startsWith("tt", ignoreCase = true) }
+                    }
+                    if (tmdbId == null) {
+                        tmdbId = cmMatch.moviedbId?.takeIf { it.all(Char::isDigit) }
+                    }
                 }
             }
             if (imdbId == null) {
-                imdbId = searchImdbSuggestionId(cleanTitle, year, isMovie)
+                imdbId = kotlinx.coroutines.withTimeoutOrNull(5_000L) {
+                    runCatching { searchImdbSuggestionId(cleanTitle, year, isMovie) }.getOrNull()
+                }
             }
         }
 
@@ -635,24 +660,26 @@ class CinemetaCatalogClient @Inject constructor(
             )
         }
 
-        // 3. Fallback: direct TMDB search by title (+ year) without requiring an IMDb ID
+        // 3. Fallback: TMDB web search by title (+ year) without requiring an API key
         if (tmdbId == null && cleanTitle.isNotBlank()) {
-            tmdbId = if (!effectiveTmdbKey.isNullOrBlank()) {
-                searchTmdbApiByTitle(cleanTitle, year, isMovie, effectiveTmdbKey)
-            } else {
-                null
-            } ?: searchTmdbWebByTitle(cleanTitle, year, isMovie)
+            tmdbId = kotlinx.coroutines.withTimeoutOrNull(6_000L) {
+                runCatching { searchTmdbWebByTitle(cleanTitle, year, isMovie) }.getOrNull()
+            }
         }
 
         // 4. If we have TMDB ID and still need IMDb ID (so Stremio addons work too)
         if (imdbId == null && tmdbId != null) {
-            imdbId = resolveImdbIdForTmdb(
-                tmdbId = tmdbId,
-                title = cleanTitle,
-                year = year,
-                isMovie = isMovie,
-                tmdbApiKey = effectiveTmdbKey
-            )
+            imdbId = kotlinx.coroutines.withTimeoutOrNull(6_000L) {
+                runCatching {
+                    resolveImdbIdForTmdb(
+                        tmdbId = tmdbId,
+                        title = cleanTitle,
+                        year = year,
+                        isMovie = isMovie,
+                        tmdbApiKey = effectiveTmdbKey
+                    )
+                }.getOrNull()
+            }
         }
 
         val resolved = ResolvedExternalIds(tmdbId = tmdbId, imdbId = imdbId)
@@ -745,12 +772,40 @@ class CinemetaCatalogClient @Inject constructor(
         val yearParam = if (year != null) {
             if (isMovie) "&year=$year" else "&first_air_date_year=$year"
         } else ""
-        val url = "https://api.themoviedb.org/3/search/$kind?api_key=${encode(apiKey)}&query=${encode(title)}$yearParam"
-        val raw = runCatching { get(url) }.getOrNull() ?: return null
-        val arr = runCatching { json.parseToJsonElement(raw).jsonObject["results"] as? JsonArray }.getOrNull()
-            ?: return null
-        val first = arr.firstOrNull() as? JsonObject ?: return null
-        return first.primitiveStr("id")?.takeIf { it.all(Char::isDigit) }
+        val urls = listOfNotNull(
+            "https://api.themoviedb.org/3/search/$kind?api_key=${encode(apiKey)}&query=${encode(title)}$yearParam",
+            if (year != null) "https://api.themoviedb.org/3/search/$kind?api_key=${encode(apiKey)}&query=${encode(title)}" else null
+        )
+        val normTarget = normalizeTitle(title)
+        for (url in urls) {
+            val raw = runCatching { get(url) }.getOrNull() ?: continue
+            val arr = runCatching { json.parseToJsonElement(raw).jsonObject["results"] as? JsonArray }.getOrNull()
+                ?: continue
+            var bestId: String? = null
+            var bestScore = -1
+            for (el in arr) {
+                val obj = el as? JsonObject ?: continue
+                val candId = obj.primitiveStr("id")?.takeIf { it.all(Char::isDigit) } ?: continue
+                val candTitle = obj.str("title") ?: obj.str("name") ?: obj.str("original_title") ?: obj.str("original_name").orEmpty()
+                val candYear = (obj.str("release_date") ?: obj.str("first_air_date"))?.take(4)?.toIntOrNull()
+                val normCand = normalizeTitle(candTitle)
+                var score = 0
+                if (normCand == normTarget) score += 100
+                else if (normCand.contains(normTarget) || normTarget.contains(normCand)) score += 50
+                if (year != null && candYear != null) {
+                    val diff = kotlin.math.abs(year - candYear)
+                    if (diff == 0) score += 40 else if (diff == 1) score += 15
+                }
+                if (score > bestScore) {
+                    bestScore = score
+                    bestId = candId
+                }
+            }
+            if (bestId != null && bestScore >= 50) return bestId
+            val firstId = (arr.firstOrNull() as? JsonObject)?.primitiveStr("id")?.takeIf { it.all(Char::isDigit) }
+            if (firstId != null) return firstId
+        }
+        return null
     }
 
     private suspend fun searchTmdbWebByTitle(title: String, year: Int?, isMovie: Boolean): String? =
@@ -802,7 +857,9 @@ class CinemetaCatalogClient @Inject constructor(
     private suspend fun queryWikidataTmdbByImdb(imdbId: String, isMovie: Boolean): String? {
         val sparql = "SELECT ?m ?t WHERE { ?i wdt:P345 \"$imdbId\" . OPTIONAL { ?i wdt:P4947 ?m . } OPTIONAL { ?i wdt:P4983 ?t . } } LIMIT 1"
         val url = "https://query.wikidata.org/sparql?format=json&query=${URLEncoder.encode(sparql, "UTF-8")}"
-        val raw = runCatching { get(url) }.getOrNull() ?: return null
+        val raw = kotlinx.coroutines.withTimeoutOrNull(4_500L) {
+            runCatching { get(url) }.getOrNull()
+        } ?: return null
         val bindings = runCatching {
             json.parseToJsonElement(raw).jsonObject["results"]?.jsonObject?.get("bindings") as? JsonArray
         }.getOrNull() ?: return null
@@ -816,7 +873,9 @@ class CinemetaCatalogClient @Inject constructor(
         val prop = if (isMovie) "P4947" else "P4983"
         val sparql = "SELECT ?imdb WHERE { ?i wdt:$prop \"$tmdbId\" ; wdt:P345 ?imdb . } LIMIT 1"
         val url = "https://query.wikidata.org/sparql?format=json&query=${URLEncoder.encode(sparql, "UTF-8")}"
-        val raw = runCatching { get(url) }.getOrNull() ?: return null
+        val raw = kotlinx.coroutines.withTimeoutOrNull(4_500L) {
+            runCatching { get(url) }.getOrNull()
+        } ?: return null
         val bindings = runCatching {
             json.parseToJsonElement(raw).jsonObject["results"]?.jsonObject?.get("bindings") as? JsonArray
         }.getOrNull() ?: return null
@@ -892,11 +951,28 @@ class CinemetaCatalogClient @Inject constructor(
         }
     }
 
-    private fun cleanSearchTitle(raw: String): String = raw
-        .replace(Regex("\\(\\d{4}\\)"), " ")
-        .replace(Regex("\\[[^\\]]*\\]"), " ")
-        .replace(Regex("\\s+"), " ")
-        .trim()
+    private fun cleanSearchTitle(raw: String): String {
+        val beforePipe = raw.substringBefore('|')
+        val cleaned = beforePipe
+            .replace(Regex("""\(\s*(?:19|20)\d{2}\s*\)"""), " ")
+            .replace(Regex("""\[[^\]]*\]"""), " ")
+            .replace(
+                Regex(
+                    """(?i)\b(hindi|english|bengali|bangla|tamil|telugu|malayalam|kannada|punjabi|korean|japanese|chinese|spanish|french|german|italian|dual\s*audio|multi\s*audio|subbed|dubbed|sub|dub|esubs?|msubs?|hdts|hdcam|camrip|cam|telesync|telecine|ts|tc|predvd|dvdscr|dvdrip|web[\s._-]?dl|web[\s._-]?rip|blu[\s._-]?ray|bdrip|brrip|hdrip|4k|uhd|fhd|hd|sd|2160p|1440p|1080p|720p|540p|480p|360p|hdr10\+?|sdr|dv|dolby\s*vision|atmos|hevc|x264|x265|h\.?264|h\.?265|av1|10bit|8bit|aac|eac3|ac3|ddp\s*\d?(?:\.\d)?|dd\s*\d?(?:\.\d)?|full\s*movie|uncut|unrated|extended|remastered|imax|proper|repack|org|nf|amzn|dsnp|hmax|hq)\b"""
+                ),
+                " "
+            )
+            .replace(Regex("""\b(?:19|20)\d{2}\s*$"""), " ")
+            .replace(Regex("""[\s\-–—:|/\\]+$"""), "")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        return cleaned.ifBlank {
+            raw.replace(Regex("\\(\\d{4}\\)"), " ")
+                .replace(Regex("\\[[^\\]]*\\]"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+        }
+    }
 
     private fun normalizeTitle(raw: String): String = raw
         .lowercase(Locale.US)

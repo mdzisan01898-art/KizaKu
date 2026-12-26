@@ -163,8 +163,8 @@ class ZakuSourceProviderAdapter(
                     s.quality.contains("480", true) -> 480
                     else -> 900
                 },
-                format = if (s.isHls || s.url.contains(".m3u8", true)) StreamFormat.HLS else StreamFormat.MP4,
-                referer = s.headers["Referer"],
+                format = if (s.isHls || s.url.contains(".m3u8", true) || s.url.contains("/hls/", true) || s.url.contains("master.txt", true)) StreamFormat.HLS else StreamFormat.MP4,
+                referer = s.headers.entries.firstOrNull { it.key.equals("referer", ignoreCase = true) }?.value,
                 headers = s.headers,
                 subtitles = s.subtitles.map { sub ->
                     SubtitleTrack(url = sub.url, language = sub.language, label = sub.label)

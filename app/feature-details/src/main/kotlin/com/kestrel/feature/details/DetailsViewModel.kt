@@ -541,7 +541,9 @@ class DetailsViewModel @Inject constructor(
 
                         val activeFilter = state.selectedServerFilterProviderId
                         val keepFilter = activeFilter != null && knownList.any { it.providerId == activeFilter }
-                        val firstFailedMsg = update.providers.firstOrNull { !it.errorMessage.isNullOrBlank() }?.errorMessage
+                        val firstMeaningfulError = update.providers
+                            .mapNotNull { p -> p.errorMessage?.trim()?.takeIf { it.isNotBlank() } }
+                            .firstOrNull { !it.contains("Unable to resolve host", ignoreCase = true) }
                         state.copy(
                             isResolvingLinks = !update.isComplete,
                             resolvedLinks = if (update.allStreams.isNotEmpty() || update.allSubtitles.isNotEmpty()) links else null,
@@ -552,7 +554,7 @@ class DetailsViewModel @Inject constructor(
                             totalServerCount = update.totalCount,
                             linkError = errorMsg,
                             serverToastMessage = when {
-                                noStreamsAtEnd -> firstFailedMsg ?: errorMsg
+                                noStreamsAtEnd -> firstMeaningfulError ?: errorMsg
                                 else -> state.serverToastMessage
                             },
                             isWaitingForAutoPlay = if (shouldAutoPlayNow || update.isComplete) false else state.isWaitingForAutoPlay,
@@ -962,10 +964,19 @@ class DetailsViewModel @Inject constructor(
             return "No enabled stream providers matched your server search settings."
         }
         val errors = providers.mapNotNull { p ->
-            p.errorMessage?.takeIf { it.isNotBlank() }?.let { "${p.providerName}: $it" }
+            p.errorMessage?.lineSequence()?.firstOrNull()?.trim()?.takeIf { it.isNotBlank() }?.let { msg ->
+                val shortMsg = if (msg.contains("Unable to resolve host", ignoreCase = true)) {
+                    val host = Regex("\"([^\"]+)\"").find(msg)?.groupValues?.get(1) ?: "DNS error"
+                    "Dead domain ($host)"
+                } else msg.take(80)
+                p.providerName to shortMsg
+            }
         }
-        return if (errors.isNotEmpty()) {
-            "No playable streams found across ${providers.size} server(s). ${errors.take(2).joinToString(" • ")}"
+        val sortedErrors = errors.sortedBy { it.second.startsWith("Dead domain") }
+        return if (sortedErrors.isNotEmpty()) {
+            "No playable streams found across ${providers.size} server(s). ${
+                sortedErrors.take(2).joinToString(" • ") { "${it.first}: ${it.second}" }
+            }"
         } else {
             "No playable streams found across ${providers.size} server(s)."
         }
